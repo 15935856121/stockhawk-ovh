@@ -168,7 +168,7 @@ class AuditLog(Base):
 
 
 def task_plans(t: "Task") -> list[dict]:
-    """Ordered list of {planCode,label,memory,storage,bandwidth[,type,dcs]} for a task.
+    """Ordered list of {planCode,label,memory,storage,bandwidth[,type,dcs,priceCap]} for a task.
     `dcs` is only present for v1.9 selection items (list, [] = any); legacy rows use the task-wide datacenters."""
     import json
     try:
@@ -182,7 +182,8 @@ def task_plans(t: "Task") -> list[dict]:
                 continue
             out.append({"planCode": str(x["planCode"]), "label": x.get("label") or "", "memory": x.get("memory") or "",
                         "storage": x.get("storage") or "", "bandwidth": x.get("bandwidth") or "",
-                        "type": x.get("type") or "", "dcs": [d for d in (x.get("dcs") or []) if isinstance(d, str)]})
+                        "type": x.get("type") or "", "dcs": [d for d in (x.get("dcs") or []) if isinstance(d, str)],
+                        **({"priceCap": x["priceCap"]} if x.get("priceCap") is not None else {})})
         if out:
             return out
     codes = [c for c in (t.plan_codes or "").split(",") if c] or ([t.plan_code] if t.plan_code else [])
@@ -198,3 +199,9 @@ def task_plans(t: "Task") -> list[dict]:
         out.append({"planCode": pc, "label": c.get("label") or "", "memory": c.get("memory") or "",
                     "storage": c.get("storage") or "", "bandwidth": c.get("bandwidth") or ""})
     return out
+
+
+def plan_price_cap(task: Task, plan: dict) -> float | None:
+    """The lower of the task's first-invoice cap and the selected model's cap."""
+    caps = (plan.get("priceCap"), task.price_cap)
+    return min((cap for cap in caps if cap is not None), default=None)

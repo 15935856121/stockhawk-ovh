@@ -20,7 +20,7 @@ from sqlalchemy import delete, select, func
 from .catalog import get_catalog, cur_symbol
 from .config import DATA_DIR, LOG_KEEP_PER_TASK, MIN_POLL_INTERVAL
 from .db import SessionLocal
-from .models import Credential, Order, Task, TaskLog, User, task_plans, utcnow
+from .models import Credential, Order, Task, TaskLog, User, plan_price_cap, task_plans, utcnow
 from .fx import cny as fx_cny
 from .labels import bw_label, split_invoice
 from .notify import IMPORTANT, send as notify_send, send_card as notify_card, mark_sold as notify_sold
@@ -296,7 +296,7 @@ class TaskRunner:
             spec = E.OrderSpec(subsidiary=t.subsidiary, catalog_type=ctype, plan_obj=plan_obj, os_code=t.os_code,
                                duration=t.duration, pricing_mode=t.pricing_mode, quantity=t.quantity,
                                bandwidth=c["bandwidth"], extra_addons=(t.extra_addons or "").split(",") if len(cfg) == 1 else [],
-                               price_cap=t.price_cap, auto_pay=t.auto_pay, vat_rate=t.vat_rate,
+                               price_cap=plan_price_cap(t, c), auto_pay=t.auto_pay, vat_rate=t.vat_rate,
                                addon_pricing={k: v.get("pricings") for k, v in cat["addons"].items()})
             blocked = ""
             if c["memory"] or c["storage"]:
@@ -342,6 +342,7 @@ class TaskRunner:
             + (T("内存 {0} · 硬盘 {1}", E.short_ram(p['memory']) if p['memory'] else T("任意"), E.short_disk(p['storage']) if p['storage'] else T("任意"))
                + (T(" · 带宽 {0}", bw_label(p['bandwidth'])) if p.get('bandwidth') else "") if (p['memory'] or p['storage'] or p.get('bandwidth'))
                else (T("任意配置") if t.any_config else T("仅基础配置")))
+            + (T(" 首期上限 {0}{1}", self.sym, p["spec"].price_cap) if "priceCap" in p else "")
             for i, p in enumerate(plans))
         if t.notify_only:
             self.L("START", T("{0}/{1} 共 {2} 个型号（按优先级）：{3}；间隔 {4:g}s 模式 {5}；提醒冷却 {6} 分钟", t.endpoint, t.subsidiary,
@@ -566,8 +567,8 @@ class TaskRunner:
                        text=ljoin("\n", [desc, T("首期含税 {0}{1}", E.fmt_price(total, self.sym), cny),
                                         T("付款方式：自动扣款中…") if t.auto_pay else T("付款方式：只下单不付款，请尽快到 OVH 付款（点下方链接）"),
                                         T("本任务已下单 {0}/{1}", orders_done, t.max_orders)]))
-                if t.price_cap is not None and (total is None or total > t.price_cap):
-                    self.L("ORDER_OVER_CAP", T("订单 {0} 首期 {1} 对比上限 {2}，请检查", oid, total, t.price_cap))
+                if spec.price_cap is not None and (total is None or total > spec.price_cap):
+                    self.L("ORDER_OVER_CAP", T("订单 {0} 首期 {1} 对比上限 {2}，请检查", oid, total, spec.price_cap))
                 if t.auto_pay and oid:
                     st = await asyncio.to_thread(E.wait_paid, client, oid, 30, 3.0, None)
                     with SessionLocal() as db:

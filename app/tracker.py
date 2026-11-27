@@ -7,12 +7,12 @@ import asyncio
 import datetime as dt
 import json
 import logging
-import re
 
 from sqlalchemy import select
 
 from . import ovh_engine as E
 from . import specs as S
+from .account import fetch_public_bandwidth
 from .catalog import get_catalog
 from .db import SessionLocal
 from .models import Order, Task, User, utcnow
@@ -49,17 +49,6 @@ def money_line(o: Order) -> str:
     return T("首期含税：{0}{1:.2f}", cur_symbol(code), o.price_with_tax) + (T("（{0}）", c) if c else "")
 
 
-def _date(s) -> dt.datetime | None:
-    try:
-        d = dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
-        return (d.astimezone(dt.timezone.utc) if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)).replace(tzinfo=None)
-    except Exception:
-        try:
-            return dt.datetime.fromisoformat(str(s)[:10])
-        except Exception:
-            return None
-
-
 def _notified(o: Order, what: str) -> bool:
     return what in (o.notified or "").split(",")
 
@@ -70,39 +59,40 @@ def _mark(o: Order, what: str) -> None:
     o.notified = ",".join(sorted(s))
 
 
-def find_server(c, o: Order, taken: set[str]) -> tuple[str | None, str]:
-    """Link an order to its dedicated server. -> (serviceName | None, how)."""
-    names = c.get("/dedicated/server") or []
-    free = [n for n in names if n not in taken]
-    # 1) order details carry the service name once delivered
+def find_server(c, o: Order) -> str | None:
+    """Resolve a single dedicated server named in the order and visible to the account."""
+    names = set(c.get("/dedicated/server") or [])
+    matches = set()
     for did in (c.get(f"/me/order/{o.order_id}/details") or [])[:20]:
-        try:
-            d = c.get(f"/me/order/{o.order_id}/details/{did}")
-        except Exception:
-            continue
+        d = c.get(f"/me/order/{o.order_id}/details/{did}")
         dom = (d.get("domain") or "").strip()
-        if dom and dom != "*" and dom in free:
-            return dom, T("订单明细")
-    # 2) a server created after the order, preferring the ordered datacenter
-    since = (o.ts or utcnow()) - dt.timedelta(days=1)
-    best = None
-    for n in free[:60]:
-        try:
-            si = c.get(f"/dedicated/server/{n}/serviceInfos")
-        except Exception:
-            continue
-        created = _date(si.get("creation"))
-        if not created or created < since.replace(hour=0, minute=0, second=0, microsecond=0):
-            continue
-        try:
-            srv = c.get(f"/dedicated/server/{n}")
-        except Exception:
-            srv = {}
-        dc_ok = bool(o.dc) and (srv.get("datacenter") or "").lower().startswith(o.dc.lower()[:3])
-        key = (not dc_ok, created)
-        if best is None or key < best[0]:
-            best = (key, n)
-    return (best[1], T("开通时间匹配")) if best else (None, "")
+        if dom in names:
+            matches.add(dom)
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def requeue_unverified_deliveries() -> int:
+    """Recheck older records that used a provisional delivery status or a guessed server."""
+    count = 0
+    with SessionLocal.begin() as db:
+        orders = db.scalars(select(Order).where(Order.kind == "order",
+                                                Order.track_state.in_(("tracking", "delivered"))))
+        for o in orders:
+            try:
+                spec = json.loads(o.spec_json or "{}")
+            except ValueError:
+                spec = {}
+            guessed = isinstance(spec, dict) and spec.get("linkedBy") in ("开通时间匹配", "Matched by provisioning time")
+            premature = o.track_state == "delivered" and o.ovh_status != "delivered"
+            if not (guessed or premature):
+                continue
+            o.server_name, o.spec_json, o.delivered_at = "", "", None
+            o.track_state = "tracking"
+            o.status = "paid" if o.paid_at else "ordered"
+            o.next_check = utcnow()
+            o.notified = ",".join(x for x in (o.notified or "").split(",") if x and x != "delivered")
+            count += 1
+    return count
 
 
 def official_for(o: Order) -> tuple[dict | None, list[dict]]:
@@ -143,12 +133,13 @@ def _check_order(order_id: int) -> dict:
         age = now - (o.ts or now)
         task = db.get(Task, o.task_id) if o.task_id else None
         label = T("任务 #{0} {1}", o.task_id, task.name) if task and task.name else (T("任务 #{0}", o.task_id) if o.task_id else "")
-        creds = load_creds(o.user_id, o.endpoint or (task.endpoint if task else "ovh-eu"))
+        endpoint = o.endpoint or (task.endpoint if task else "ovh-eu")
+        creds = load_creds(o.user_id, endpoint)
         if not creds:
             o.next_check = now + dt.timedelta(minutes=30)
             db.commit()
             return {"nocreds": True}
-        c = E.make_client(o.endpoint or "ovh-eu", *creds, timeout=(5, 20))
+        c = E.make_client(endpoint, *creds, timeout=(5, 20))
         res = {}
         try:
             st = c.get(f"/me/order/{o.order_id}/status")
@@ -176,12 +167,12 @@ def _check_order(order_id: int) -> dict:
             o.track_state, o.status = "cancelled", "cancelled"
             db.commit()
             return res
-        server, how, spec = None, "", None
-        if st in ("delivered", "delivering") or st in E.PAID:
-            taken = {x for x in db.scalars(select(Order.server_name).where(Order.user_id == o.user_id, Order.id != o.id,
-                                                                              Order.server_name != ""))}
+        server, spec = None, None
+        if st == "delivered":
+            o.status = "delivered"
+            o.delivered_at = o.delivered_at or now
             try:
-                server, how = find_server(c, o, taken)
+                server = find_server(c, o)
             except Exception as e:
                 if "granted" in str(e).lower() or "403" in str(e):
                     res["no_server_right"] = True
@@ -197,11 +188,11 @@ def _check_order(order_id: int) -> dict:
                     off, cats = official_for(o)
                     act = S.actual(hw, srv)
                     cmp_ = S.compare(off, act, S.cpu_scores(cats))
-                    spec = {"official": off, "actual": act, "server": server, "linkedBy": how, **cmp_,
-                            "serverState": (srv or {}).get("state"), "ip": (srv or {}).get("ip")}
-        delivered = bool(spec) and (st == "delivered" or (spec.get("serverState") == "ok"))
-        if delivered or (st == "delivered" and age > NO_SERVER_GRACE and not spec):
-            o.track_state, o.delivered_at, o.status = "delivered", now, "delivered"
+                    spec = {"official": off, "actual": act, "server": server, "linkedBy": T("订单明细"), **cmp_,
+                            "serverState": (srv or {}).get("state"), "ip": (srv or {}).get("ip"),
+                            "publicBandwidth": fetch_public_bandwidth(c, server)}
+        if st == "delivered" and (spec or now - o.delivered_at >= NO_SERVER_GRACE):
+            o.track_state = "delivered"
             if spec:
                 o.server_name, o.spec_json = spec["server"], json.dumps(spec, ensure_ascii=False, default=str)
             if not _notified(o, "delivered"):
@@ -210,6 +201,10 @@ def _check_order(order_id: int) -> dict:
                 title = T("服务器已交付 {0}", spec['server']) if spec else T("订单 #{0} 已交付", o.order_id)
                 if spec:
                     lines += [T("实际配置：{0}", spec['actual']['text'])]
+                    bandwidth = spec.get("publicBandwidth") or {}
+                    upload, download = bandwidth.get("bandwidthOut"), bandwidth.get("bandwidthIn")
+                    if upload or download:
+                        lines += [T("OVH 公网限速：上行 {0} · 下行 {1}", upload or T("未知"), download or T("未知"))]
                     if spec.get("official"):
                         lines += [T("官方配置：{0}", spec['official']['text'])]
                     if spec.get("ip"):
@@ -221,12 +216,10 @@ def _check_order(order_id: int) -> dict:
                 notify_send(o.user_id, "DELIVERED", ljoin("\n", lines), title=title, data={"orderId": o.order_id, "spec": spec})
                 res["notified_delivered"] = True
             res["delivered"] = True
-        elif age > TIMEOUT:
+        elif st != "delivered" and age > TIMEOUT:
             o.track_state = "timeout"
         else:
             o.next_check = now + (FAST if age < FAST_FOR else SLOW)
-        if spec and not o.spec_json:
-            o.server_name, o.spec_json = spec["server"], json.dumps(spec, ensure_ascii=False, default=str)
         db.commit()
         res["changed"] = changed
         return res

@@ -5,6 +5,7 @@ import asyncio
 import json
 import datetime as dt
 import logging
+import math
 import re
 import secrets
 import time
@@ -26,10 +27,10 @@ from . import config
 from . import ovh_engine as E
 from .catalog import cur_symbol, get_catalog, plan_detail, plan_summaries
 from .db import Base, SessionLocal, auto_migrate, engine, get_db
-from .models import AppSetting, AuditLog, Credential, NotifySetting, Order, Task, TaskLog, User, task_plans, utcnow
+from .models import AppSetting, AuditLog, Credential, NotifySetting, Order, Task, TaskLog, User, plan_price_cap, task_plans, utcnow
 from .notify import CATEGORIES, CATEGORY_HELP, send_test as notify_send_test
 from .netguard import check_url
-from .tracker import tracker, check_order
+from .tracker import tracker, check_order, requeue_unverified_deliveries
 from .poller import fetch_once, hub
 from .proxy import CloudflareProxy
 from .security import SESSION_SECRET, USERNAME_RE, check_password, csrf_ok, dec, enc, hash_password, mask, new_csrf, password_problem
@@ -50,6 +51,7 @@ BASE_DIR = __file__.rsplit("/", 1)[0]
 async def lifespan(app: FastAPI):
     auto_migrate()
     _secure_files()
+    await asyncio.to_thread(requeue_unverified_deliveries)
     await manager.resume_all()
     tracker.start()
     yield
@@ -456,7 +458,7 @@ def nice_plans(t: Task) -> list[dict]:
         ctype = p.get("type") or (cfg.get(p["planCode"]) or {}).get("type") or t.catalog_type
         info = LB.plan_info(t.endpoint, t.subsidiary, p["planCode"], ctype)
         name = info["name"] if info["known"] else (p.get("label") or p["planCode"])
-        out.append({**p, "name": name, "cpu": info["cpu"], "cores": info["cores"],
+        out.append({**p, "name": name, "cpu": info["cpu"], "cores": info["cores"], "effectiveCap": plan_price_cap(t, p),
                     "title": name + (f" · {info['cpu']}" if info["cpu"] else ""),
                     "memL": LB.ram_label(p["memory"]), "stoL": LB.disk_label(p["storage"]),
                     "bwL": LB.bw_label(p["bandwidth"]),
@@ -1082,6 +1084,11 @@ async def task_save(request: Request, user: User = Depends(require_user), db: Se
         item = {"planCode": pc, "type": ct, "label": str(x.get("label") or "")[:120],
                 "memory": str(x.get("memory") or "")[:120], "storage": str(x.get("storage") or "")[:160],
                 "bandwidth": str(x.get("bandwidth") or "")[:120], "dcs": dcs}
+        if x.get("priceCap") not in (None, ""):
+            cap = _f(x, "priceCap", float, 0.0)
+            if not math.isfinite(cap) or cap <= 0:
+                raise HTTPException(400, T("型号首期含税上限必须是大于零的数字"))
+            item["priceCap"] = cap
         key = (pc, item["memory"], item["storage"], item["bandwidth"], tuple(dcs))
         if key in seen:
             continue

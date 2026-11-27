@@ -100,13 +100,13 @@ check("price: VAT table US=none, FR=20%", P.vat_for("US") in (0, 1.0) and P.vat_
 
 # ------------------------------------------------------------------ delivery tracker + lottery
 class FakeTrack:
-    status = "notPaid"; servers = []; deny_servers = False; calls = []
+    status = "notPaid"; servers = []; deny_servers = False; calls = []; domain = "ns1001.ip-203-0-113.eu"
     def __init__(self, *a, **k): pass
     def get(self, path, **kw):
         FakeTrack.calls.append(("GET", path))
         if path == "/me/order/555/status": return FakeTrack.status
         if path == "/me/order/555/details": return [1]
-        if path == "/me/order/555/details/1": return {"domain": "ns1001.ip-203-0-113.eu" if FakeTrack.servers else "*"}
+        if path == "/me/order/555/details/1": return {"domain": FakeTrack.domain}
         if path == "/dedicated/server":
             if FakeTrack.deny_servers: raise oe.NotGrantedCall("This call has not been granted")
             return list(FakeTrack.servers)
@@ -116,6 +116,9 @@ class FakeTrack:
             return {"processorName": "Xeon-E 2386G", "numberOfProcessors": 1, "coresPerProcessor": 6, "threadsPerProcessor": 12,
                     "memorySize": {"unit": "MB", "value": 65536},
                     "diskGroups": [{"numberOfDisks": 2, "diskSize": {"unit": "GB", "value": 512}, "diskType": "NVME"}]}
+        if path.endswith("/specifications/network"):
+            return {"bandwidth": {"OvhToInternet": {"value": 500, "unit": "Mbps"},
+                                  "InternetToOvh": {"value": 10000, "unit": "Mbps"}}}
         if path.endswith("/serviceInfos"): return {"creation": dt.date.today().isoformat()}
         raise oe.ResourceNotFoundError(path)
     def post(self, *a, **k): raise AssertionError("tracker must not POST")
@@ -141,17 +144,35 @@ r, o, tg = step("notPaid")
 check("tracker: notPaid -> no notification, rescheduled", not tg and o.next_check is not None and o.paid_at is None, (r, tg))
 r, o, tg = step("checking")
 check("tracker: paid -> 付款通知 once", len(tg) == 1 and "【付款通知】" in tg[0] and o.paid_at is not None, tg)
-r, o, tg = step("delivering", servers=[], deny_servers=True)
-check("tracker: no repeat paid notification; no server right flagged", not tg and r.get("no_server_right"), (r, tg))
-r, o, tg = step("delivered", servers=["ns1001.ip-203-0-113.eu"], deny_servers=False)
+with SessionLocal.begin() as db:
+    legacy = db.get(Order, OID)
+    legacy.status = legacy.track_state = "delivered"
+    legacy.ovh_status = "delivering"
+    legacy.server_name = "ns9999.ip-203-0-113.eu"
+    legacy.spec_json = json.dumps({"linkedBy": "开通时间匹配"}, ensure_ascii=False)
+    legacy.delivered_at = legacy.paid_at
+    legacy.notified = "delivered,paid"
+check("tracker: requeues old guessed delivery", T.requeue_unverified_deliveries() == 1)
+r, o, tg = step("delivering", servers=[FakeTrack.domain])
+check("tracker: delivering never claims a server, even if one is named and ready",
+      not tg and not o.server_name and not o.delivered_at and o.track_state == "tracking" and o.notified == "paid")
+r, o, tg = step("delivered", servers=[FakeTrack.domain], deny_servers=True)
+check("tracker: OVH delivered but missing server access stays in tracking", not tg and r.get("no_server_right")
+      and o.delivered_at and o.track_state == "tracking" and not o.server_name, (r, tg))
+r, o, tg = step("delivered", servers=[FakeTrack.domain], deny_servers=False, domain="*")
+check("tracker: never guesses a server from the account inventory", not tg and not o.server_name and o.track_state == "tracking")
+r, o, tg = step("delivered", servers=["ns1001.ip-203-0-113.eu"], domain="ns1001.ip-203-0-113.eu")
 spec = json.loads(o.spec_json or "{}")
 check("tracker: delivered -> 交付通知 with actual/official", len(tg) == 1 and "【交付通知】" in tg[0] and "实际配置" in tg[0] and "官方配置" in tg[0], tg)
 check("tracker: linked by order detail domain", spec.get("server") == "ns1001.ip-203-0-113.eu" and spec.get("linkedBy") == "订单明细", spec.get("linkedBy"))
+check("tracker: delivery includes directional public limits", tg and "上行 500 Mbps · 下行 10 Gbps" in tg[0]
+      and spec.get("publicBandwidth", {}).get("bandwidthOut") == "500 Mbps", tg)
 check("tracker: 64GB vs 32GB -> lottery", spec.get("lottery") is True and any("64 GB" in x for x in spec.get("upgrades", [])), spec.get("upgrades"))
 check("tracker: congratulation in delivery message", tg and "恭喜中奖" in tg[0], tg)
 check("tracker: state delivered", o.track_state == "delivered" and o.delivered_at and o.status == "delivered", (o.track_state, o.status))
 r, o, tg = step("delivered")
 check("tracker: no duplicate delivery notification", not tg, tg)
+check("tracker: leaves confirmed order links alone", T.requeue_unverified_deliveries() == 0)
 check("tracker: GET only", all(m == "GET" for m, _ in FakeTrack.calls))
 
 # ------------------------------------------------------------------ HTTP security (in-process app)

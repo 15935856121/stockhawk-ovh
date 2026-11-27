@@ -128,6 +128,7 @@ $('pricing_mode').addEventListener('change', () => { const m = $('pricing_mode')
   if (m === 'upfront12') d.value = 'P12M'; else if (m === 'upfront24') d.value = 'P24M'; else if (m === 'default' && /P(12|24)M/.test(d.value)) d.value = 'P1M'; schedulePrice(); });
 document.querySelector('select[name=duration]').addEventListener('change', schedulePrice);
 document.querySelector('input[name=price_cap]').addEventListener('input', schedulePrice);
+$('tray').addEventListener('input', e => { if (e.target.hasAttribute('data-price-cap')) schedulePrice(); });
 let priceTimer = null, priceSeq = 0;
 function schedulePrice(){ clearTimeout(priceTimer); priceTimer = setTimeout(loadPrice, 250); }
 const money = (sym, v) => v == null ? '–' : esc(sym) + Number(v).toFixed(2);
@@ -142,6 +143,7 @@ async function loadPrice(){
   if (seq !== priceSeq) return;
   const fx = d.fx || {}, rate = fx.base !== 'CNY' ? fx.rate : null, cap = parseFloat(document.querySelector('input[name=price_cap]').value);
   const cny = v => rate && v != null ? `<span class="cny">${yuan(v * rate)}</span>` : '';
+  const overCap = (p, i) => [cap, parseFloat(sel[i]?.priceCap)].some(v => p.total > v);
   const vatPct = Math.round((d.vatRate - 1) * 1000) / 10;
   $('capcny').textContent = rate && !isNaN(cap) ? yuan(cap * rate) : '';
   box.innerHTML = `<div class="tablewrap"><table class="t"><thead><tr><th>${T('型号')}</th><th class="num">${T('月付单价')}</th><th class="num">${T('安装 / 配置费')}</th><th class="num">${d.plans[0] && d.plans[0].months > 1 ? T('首期租金') : T('首月租金')}</th><th class="num">${T('税费')} ${vatPct ? vatPct + '%' : T('（不含税）')}</th><th class="num">${T('首期合计')}</th></tr></thead><tbody>` +
@@ -151,7 +153,7 @@ async function loadPrice(){
       <td class="num">${money(p.symbol, p.setup)}${cny(p.setup)}</td>
       <td class="num">${money(p.symbol, p.period)}${cny(p.period)}${p.months > 1 ? `<span class="cny">${T('共 {0} 个月', p.months)}</span>` : ''}</td>
       <td class="num">${money(p.symbol, p.tax)}${cny(p.tax)}</td>
-      <td class="num total">${money(p.symbol, p.total)}${cny(p.total)}${!isNaN(cap) && p.total > cap ? ` <span class="tag red">${T('超过上限')}</span>` : ''}</td></tr>`).join('') + `</tbody></table></div>` +
+      <td class="num total">${money(p.symbol, p.total)}${cny(p.total)}${overCap(p, i) ? ` <span class="tag red">${T('超过上限')}</span>` : ''}</td></tr>`).join('') + `</tbody></table></div>` +
     (sel.length > 1 ? `<p class="muted small" style="margin:8px 0 0">${T('多型号任务按优先级只买其中一个，每行是该型号单独下单时的首期金额。')}</p>` : '');
   $('fxline').innerHTML = rate ? `${ICON('swap')}${T('人民币按 1 {0} = {1} CNY 换算 · 来源 {2}{3}{4} · 实际金额以 OVH 购物车为准', esc(fx.base), rate.toFixed(4), esc(fx.source), fx.fetchedIso ? T(' · 获取于 ') + fmtLocal(fx.fetchedIso) : '', fx.live ? '' : T('（汇率接口暂不可用，为估算值）'))}` : '';
 }

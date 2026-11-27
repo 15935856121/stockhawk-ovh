@@ -27,7 +27,7 @@
   <h2>{{ _("监控型号（按优先级）") }}</h2>
   <div class="tablewrap"><table class="t"><thead><tr><th>#</th><th>{{ _("型号") }}</th><th>{{ _("内存") }}</th><th>{{ _("硬盘") }}</th><th>{{ _("带宽") }}</th><th>{{ _("机房（优先级）") }}</th></tr></thead><tbody>
   {% for p in plans %}<tr><td class="muted" style="font-variant-numeric:tabular-nums">{{ loop.index }}</td>
-    <td class="name"><b>{{ p.name }}</b> <code class="pc">{{ p.planCode }}</code>{% if p.cpu %}<small>{{ p.cpu }}{% if p.cores %} · {{ p.cores }}{% endif %}</small>{% endif %}</td>
+    <td class="name"><b>{{ p.name }}</b> <code class="pc">{{ p.planCode }}</code>{% if p.cpu %}<small>{{ p.cpu }}{% if p.cores %} · {{ p.cores }}{% endif %}</small>{% endif %}{% if p.priceCap is defined %}<small>{{ _("首期含税上限") }} {{ "%.2f"|format(p.effectiveCap) }}</small>{% endif %}</td>
     <td class="small"{% if p.memory %} title="{{ p.memory }}"{% endif %}>{{ p.memL or _("任意") }}</td>
     <td class="small"{% if p.storage %} title="{{ p.storage }}"{% endif %}>{{ p.stoL or _("任意") }}</td>
     <td class="small"{% if p.bandwidth %} title="{{ p.bandwidth }}"{% endif %}>{{ p.bwL or _("目录默认") }}</td>

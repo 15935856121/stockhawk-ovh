@@ -16,7 +16,7 @@ def ok(name, cond, extra=""):
 
 
 from app.db import SessionLocal, auto_migrate  # noqa: E402
-from app.models import Task, User, task_plans  # noqa: E402
+from app.models import Task, User, plan_price_cap, task_plans  # noqa: E402
 from app.security import hash_password  # noqa: E402
 from app import main  # noqa: E402
 auto_migrate()
@@ -90,6 +90,21 @@ async def run():
     with SessionLocal() as db:
         t = db.get(Task, tid2)
         ok("legacy form fields: task-wide datacenters applied to items", task_plans(t)[0]["dcs"] == ["sbg", "gra"] and t.datacenters == "sbg,gra")
+    capped = [{**items[0], "priceCap": "64.78"}, {**items[2], "priceCap": 59.98}, items[1]]
+    data = {"csrf": tok, "id": str(tid), "endpoint": "ovh-eu", "pay_mode": "pay", "quantity": "1", "max_orders": "10", "price_cap": "64.78"}
+    r = await c.post("/tasks/save", data={**data, "plans_json": json.dumps(capped)})
+    ok("save per-model caps on a shared 10-order task", r.status_code == 303 and r.headers["location"] == f"/tasks/{tid}")
+    with SessionLocal() as db:
+        t = db.get(Task, tid)
+        ok("per-model ceilings and task-wide fallback", [plan_price_cap(t, p) for p in task_plans(t)] == [64.78, 59.98, 64.78])
+        ok("explicit per-model cap persists in the edit form", [p.get("priceCap") for p in main._form_plans(t)] == [64.78, 59.98, None])
+        ok("stricter task ceiling applies to every model", plan_price_cap(Task(price_cap=50), task_plans(t)[0]) == 50)
+    r = await c.post("/tasks/save", data={**data, "plans_json": json.dumps([{**items[0], "priceCap": "NaN"}])})
+    ok("invalid per-model cap is rejected", r.status_code == 400)
+    with SessionLocal() as db:
+        t = db.get(Task, tid)
+        ok("invalid cap cannot overwrite the saved payment limits", t.auto_pay and not t.enabled and t.quantity == 1 and t.max_orders == 10
+           and [p.get("priceCap") for p in task_plans(t)] == [64.78, 59.98, None])
     await c.aclose()
 
 asyncio.run(run())

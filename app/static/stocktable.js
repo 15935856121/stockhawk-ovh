@@ -8,7 +8,7 @@ class TaskSelection {
   constructor(items, onChange, max = 20) {
     this.items = (items || []).map(x => ({planCode: x.planCode, type: x.type || "eco", label: x.label || "", name: x.name || "",
       memory: x.memory || "", storage: x.storage || "", bandwidth: x.bandwidth || "", dcs: [...(x.dcs || [])],
-      memL: x.memL || "", stoL: x.stoL || ""}));
+      memL: x.memL || "", stoL: x.stoL || "", priceCap: x.priceCap ?? ""}));
     this.onChange = onChange || (() => {}); this.max = max;
   }
   // exact = this row's plan + config is pinned and its datacenter is in the item's list
@@ -37,7 +37,7 @@ class TaskSelection {
   move(i, d) { const j = i + d; if (j < 0 || j >= this.items.length) return; [this.items[i], this.items[j]] = [this.items[j], this.items[i]]; this.onChange(); }
   moveTo(from, to) { if (from === to || from < 0 || to < 0) return; const [x] = this.items.splice(from, 1); this.items.splice(to, 0, x); this.onChange(); }
   remove(i) { this.items.splice(i, 1); this.onChange(); }
-  payload() { return this.items.map(s => ({planCode: s.planCode, type: s.type, label: s.label || s.name || "", memory: s.memory, storage: s.storage, bandwidth: s.bandwidth, dcs: s.dcs})); }
+  payload() { return this.items.map(s => ({planCode: s.planCode, type: s.type, label: s.label || s.name || "", memory: s.memory, storage: s.storage, bandwidth: s.bandwidth, dcs: s.dcs, priceCap: s.priceCap})); }
 }
 
 class StockBrowser {
@@ -203,6 +203,7 @@ class SelectionTray {
           <label>${T('内存')}<select data-k="memory">${this.opts((f.memory || {items: []}).items, "fragment", it.memory, T('任意'), it.memL)}</select></label>
           <label>${T('硬盘')}<select data-k="storage">${this.opts((f.storage || {items: []}).items, "fragment", it.storage, T('任意'), it.stoL)}</select></label>
           <label>${T('带宽')}<select data-k="bandwidth">${this.opts((f.bandwidth || {items: []}).items, "code", it.bandwidth, T('目录默认'))}</select></label>
+          <label>${T('首期含税上限')}${d && d.currency ? ' (' + esc(d.currency) + ')' : ''}<input type="number" min="0.01" step="0.01" data-price-cap value="${esc(it.priceCap ?? '')}" placeholder="${T('留空沿用任务上限')}"></label>
         </div>
         <div class="si-dcs"><span class="k">${T('机房')}</span><div class="dcs">${dcs || `<span class="muted small">${T('目录加载中…')}</span>`}</div><span class="muted small">${it.dcs.length ? T('优先级：') + it.dcs.map(c => this.dcl[c] || c).join(" → ") : T('未选择 = 任意机房')}</span></div>
       </li>`; }).join("");
@@ -211,6 +212,7 @@ class SelectionTray {
       li.querySelectorAll("button[data-a]").forEach(b => b.onclick = () => b.dataset.a === "x" ? this.s.remove(i) : this.s.move(i, b.dataset.a === "up" ? -1 : 1));
       li.querySelectorAll("select[data-k]").forEach(sel => sel.onchange = () => { it[sel.dataset.k] = sel.value;
         if (sel.dataset.k !== "bandwidth") it[sel.dataset.k === "memory" ? "memL" : "stoL"] = sel.value ? sel.selectedOptions[0].textContent : ""; this.s.onChange(); });
+      li.querySelector('[data-price-cap]').addEventListener('input', e => { it.priceCap = e.target.value; });
       const flip = el => { const c = el.dataset.c; it.dcs = it.dcs.includes(c) ? it.dcs.filter(x => x !== c) : [...it.dcs, c]; this.s.onChange(); };
       li.querySelectorAll(".dc[data-c]").forEach(el => { el.onclick = () => flip(el); el.onkeydown = e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(el); } }; });
       // only the grip starts a drag, so selects / chips stay usable

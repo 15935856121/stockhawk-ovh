@@ -100,11 +100,19 @@ def _fmt_gb(gb):
 def _bw(v):
     if not isinstance(v, dict) or v.get("value") is None:
         return None
-    unit = (v.get("unit") or "Mbps").replace("Mbps", "Mbps")
+    unit = v.get("unit") or "Mbps"
     val = v["value"]
     if unit == "Mbps" and val >= 1000:
         return f"{val / 1000:g} Gbps"
     return f"{val:g} {unit}"
+
+
+def fetch_public_bandwidth(c, name: str) -> dict:
+    network = _soft(c, f"/dedicated/server/{name}/specifications/network", {}) or {}
+    bandwidth = network.get("bandwidth") or {}
+    return {"bandwidthOut": _bw(bandwidth.get("OvhToInternet")),
+            "bandwidthIn": _bw(bandwidth.get("InternetToOvh")),
+            "bandwidthType": bandwidth.get("type") or ""}
 
 
 # ---------------------------------------------------------------- orders

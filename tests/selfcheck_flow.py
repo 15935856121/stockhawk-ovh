@@ -8,6 +8,7 @@
     SECRET_KEY=... python tests/selfcheck_flow.py
 """
 import io, json, os, re, sys, time
+os.environ["DEFAULT_LANG"] = "zh"                 # This scenario asserts Chinese panel and notification text.
 os.environ.setdefault("MIN_POLL_INTERVAL", "3")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mock_order_test as M                      # sets DATA_DIR to a temp dir, patches make_client with FakeOVH
@@ -26,7 +27,7 @@ SENT = []
 class R:
     status_code = 200
     def json(self): return {}
-N.httpx.post = lambda url, json=None, timeout=None: (SENT.append(("tg", json["text"])), R())[1]
+N.httpx.post = lambda url, json=None, timeout=None: (SENT.append(("tg", json)), R())[1]
 N.post_json = lambda url, payload, **k: (SENT.append(("hook", payload)), R())[1]
 def cats(): return [p["category"] for k, p in SENT if k == "hook"]
 def hooks(cat): return [p for k, p in SENT if k == "hook" and p["category"] == cat]
@@ -135,7 +136,10 @@ with TestClient(app, base_url=B) as c:
                 check("[pay] 付款通知 sent", len(hooks("paid")) == 1, cats())
             RESULTS[mode] = o.id if o else None
         tg = [x for k, x in SENT if k == "tg"]
-        check(f"[{mode}] telegram messages are categorized HTML", tg and all(x.startswith("<b>【") for x in tg), tg[:2])
+        check(f"[{mode}] Telegram restock card and categorized HTML notifications",
+              tg and all(x["parse_mode"] == "HTML" for x in tg)
+              and tg[0]["text"].startswith("<b>OVH 补货通知</b>")
+              and all(x["text"].startswith("<b>【") for x in tg[1:]), tg[:2])
 
     # ---- 4. payment + delivery tracking (order-only mode: user pays later in OVH)
     oid_row = RESULTS.get("order")
