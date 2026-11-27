@@ -142,6 +142,25 @@ ln -sf /opt/ovh-sniper/manage.sh /usr/local/bin/ovh-sniper
 
 > 不用 Docker 也能运行：`python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`，然后 `./run.sh`（读取 `.env`，默认只监听 127.0.0.1）。账号同样用 `.venv/bin/python -m app.cli create-admin` 创建。
 
+### 导入旧版 Go OVH Sniper 任务
+
+创建所有者账号后，在 StockHawk 目录执行以下命令。将 `owner` 换成面板用户名。
+
+```bash
+docker compose exec -T -u app ovh-sniper python -m app.import_legacy - --owner owner < /path/to/legacy/config.json
+```
+
+如果用 Python 虚拟环境运行面板，先载入面板的 `.env`。
+
+```bash
+set -a
+. ./.env
+set +a
+.venv/bin/python -m app.import_legacy /path/to/legacy/config.json --owner owner
+```
+
+导入会保留启用账户下的型号、站点、机房、硬件选项和轮询间隔，每个目标保存为已停止的预览任务，数量为 1。重复导入会跳过已有的相同目标。启动任务前请在库存页核对旧型号是否仍在售，并在面板的「OVH 密钥」或「通知」页填写所需凭据。
+
 ## 更新
 
 ```bash
