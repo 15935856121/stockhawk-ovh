@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse, HTMLResponse, JSONResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
+from ovh.exceptions import ResourceNotFoundError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
@@ -39,6 +40,7 @@ from . import account as A
 from . import ovh_views as OV
 from . import service_details as SD
 from . import support as SP
+from . import order_payments as OP
 from . import fx as FX
 from . import labels as LB
 from . import pricing as P
@@ -1449,6 +1451,50 @@ async def ovh_order(endpoint: str, order_id: int, request: Request, user: User =
     except Exception:
         local_order = None
     return render(request, "ovh_order.html", user, endpoint=endpoint, order_id=order_id, local_order=local_order, **view)
+
+
+@app.get("/ovh/{endpoint}/orders/{order_id}/payment", response_class=HTMLResponse)
+async def ovh_payment_page(endpoint: str, order_id: int, request: Request, user: User = Depends(require_user)):
+    c = _ovh_account_client(user, endpoint)
+    if order_id <= 0:
+        raise HTTPException(404)
+    if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    view = {}
+    try:
+        view["payment"] = await asyncio.to_thread(OP.payment_quote, c, user.id, endpoint, order_id)
+    except OP.PaymentUnavailable as exc:
+        view["problem"] = str(exc)
+    except ResourceNotFoundError:
+        raise HTTPException(404) from None
+    except A.Denied:
+        view["problem"] = T("OVH 密钥缺少读取订单付款信息的权限。")
+    except Exception:
+        view["problem"] = T("暂时无法核对 OVH 订单付款信息。")
+    return render(request, "ovh_payment.html", user, endpoint=endpoint, order_id=order_id, **view)
+
+
+@app.post("/ovh/{endpoint}/orders/{order_id}/payment")
+async def ovh_payment_submit(endpoint: str, order_id: int, request: Request, user: User = Depends(require_user)):
+    form = await form_csrf(request)
+    c = _ovh_account_client(user, endpoint)
+    if order_id <= 0:
+        raise HTTPException(404)
+    if form.get("confirm") != "yes" or not form.get("choice"):
+        raise HTTPException(400, T("请选择付款方式并确认账户和金额。"))
+    if not limiter.check(f"order_payment:{user.id}", 5, 60):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    try:
+        await asyncio.to_thread(OP.submit_payment, c, user.id, endpoint, order_id,
+                                str(form.get("confirmation") or ""), str(form["choice"]))
+        audit(request, user.id, "order_payment", f"{endpoint} #{order_id}")
+        flash(request, T("付款请求已提交。请刷新核对 OVH 状态，如需银行验证请在 OVH 完成。"))
+        return redirect(f"/ovh/{endpoint}/orders/{order_id}")
+    except OP.PaymentUnavailable as exc:
+        flash(request, str(exc), "err")
+    except Exception:
+        flash(request, T("付款流程未完成，请先核对 OVH 订单状态。"), "err")
+    return redirect(f"/ovh/{endpoint}/orders/{order_id}/payment")
 
 
 @app.get("/ovh/{endpoint}/support", response_class=HTMLResponse)

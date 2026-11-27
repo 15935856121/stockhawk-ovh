@@ -312,6 +312,10 @@ class FakeAccountOVH:
                         "url": f"https://www.ovh.com/cgi-bin/order/displayOrder.cgi?orderId={oid}&orderPassword=XXXX"}
             if rest == "status":
                 return o["status"]
+            if rest == "paymentMethods":
+                return {"registered": [701], "paymentMethods": [
+                    {"paymentMethodId": 701, "paymentType": "CREDIT_CARD", "status": "VALID", "label": "VISA fixture"},
+                ]}
             if rest == "details":
                 return [oid * 10 + i for i in range(len(o["desc"]))]
             if p[3] == "details" and len(p) == 5:

@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% from "_macros.html" import ovh_time %}
+{% block title %}{{ _("核对付款") }} #{{ order_id }}{% endblock %}
+{% block content %}
+<div class="pagehead"><div><h1>{{ _("核对付款") }} <code>#{{ order_id }}</code></h1><p>{{ endpoint }}</p></div>
+  <a class="btn" href="{{ request.url_for('ovh_order', endpoint=endpoint, order_id=order_id) }}">{{ _("OVH 订单进度") }}</a>
+</div>
+<section class="card">
+  {% if problem %}<p role="status">{{ problem }}</p>{% else %}
+  <dl class="kv">
+    <dt>{{ _("OVH 账号") }}</dt><dd class="mono">{{ payment.account }}</dd>
+    <dt>{{ _("含税金额") }}</dt><dd class="price">{{ payment.amount }} {{ payment.currency }}</dd>
+    {% if payment.expires %}<dt>{{ _("付款有效期") }}</dt><dd>{{ ovh_time(payment.expires) }}</dd>{% endif %}
+  </dl>
+  {% if payment.choices %}
+  <form method="post" action="{{ request.url_for('ovh_payment_submit', endpoint=endpoint, order_id=order_id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="confirmation" value="{{ payment.confirmation }}">
+    <fieldset><legend>{{ _("付款方式") }}</legend>
+      {% for choice in payment.choices %}<label class="row">
+        <input type="radio" name="choice" value="{{ choice.key }}" required>
+        {{ _("OVH 余额") if choice.kind == 'balance' else choice.type }}{% if choice.label and choice.label != choice.type %} · {{ choice.label }}{% endif %}
+      </label>{% endfor %}
+    </fieldset>
+    <label class="row"><input type="checkbox" name="confirm" value="yes" required>{{ _("我已核对账户、订单、金额和付款方式") }}</label>
+    <button class="primary">{{ _("提交付款请求") }}</button>
+  </form>
+  {% else %}<p class="muted">{{ _("OVH 当前没有返回可用的已绑定付款方式或足额余额。") }}</p>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

@@ -8,6 +8,7 @@
     <p>{{ endpoint }}{% if date %} · {{ _("创建于") }} {{ ovh_time(date) }}{% endif %}{% if summary and summary.model %} · {{ summary.model }}{% endif %}{% if summary and summary.dcLabel %} · {{ summary.dcLabel }}{% endif %}</p>
   </div>
   <div class="row">
+    {% if raw_status == 'notPaid' %}<a class="btn primary" href="{{ request.url_for('ovh_payment_page', endpoint=endpoint, order_id=order_id) }}">{{ _("核对付款") }}</a>{% endif %}
     {% if url %}<a class="btn {{ 'primary' if raw_status == 'notPaid' }}" href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ ic("link") }} {{ _("去 OVH 付款") if raw_status == 'notPaid' else _("OVH 订单单据") }}</a>{% endif %}
     {% if local_order %}<a class="btn" href="/orders/{{ local_order.id }}">{{ ic("crown") }} {{ _("本站配置对比") }}</a>{% endif %}
     {% if summary and summary.domain and raw_status == 'delivered' %}<a class="btn" href="{{ request.url_for('server_detail', endpoint=endpoint, name=summary.domain) }}">{{ ic("cloud-server") }} {{ _("管理服务器") }}</a>{% endif %}

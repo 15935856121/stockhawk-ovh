@@ -117,17 +117,18 @@
 
   function orderRow(ep, o) {
     const task = appOrders[String(o.orderId)];
+    const orderHref = `/ovh/${encodeURIComponent(ep)}/orders/${encodeURIComponent(o.orderId)}`;
     const items = summaryCell(o);
     const pay = o.paid ? `<span class="pay ok">${ICON("check-circle")}${T('已付款')}</span><div class="small muted">${esc(PAY_CN[o.payment?.type] || o.payment?.type || "")} ${fmtTime(o.payment?.date)}</div>`
       : (o.status === "cancelled" ? `<span class="muted">-</span>` : `<span class="pay no">${T('未付款')}</span>${o.expiration ? `<div class="small muted">${T('有效期至')} ${fmtTime(o.expiration)}</div>` : ""}`);
     return `<tr id="ovh-order-${esc(o.orderId)}" data-ogroup="${orderGroup(o.status)}">
       <td class="mono small">${fmtTime(o.date)}</td>
-      <td><a class="mono" href="/ovh/${encodeURIComponent(ep)}/orders/${encodeURIComponent(o.orderId)}" title="${T('OVH 订单进度')}">${esc(o.orderId)}</a>${copyBtn(String(o.orderId), T('复制订单号'))}${task ? ` <a class="tag accent" href="/tasks/${task}" title="${T('本站任务 #{0} 下的单', task)}">${T('本站 #')}${task}</a>` : ""}</td>
+      <td><a class="mono" href="${orderHref}" title="${T('OVH 订单进度')}">${esc(o.orderId)}</a>${copyBtn(String(o.orderId), T('复制订单号'))}${task ? ` <a class="tag accent" href="/tasks/${task}" title="${T('本站任务 #{0} 下的单', task)}">${T('本站 #')}${task}</a>` : ""}</td>
       <td class="wrap items">${items || '<span class="muted">-</span>'}</td>
       <td class="num price">${esc(o.amountText || "-")}${o.amountCny ? `<span class="cny">${esc(o.amountCny)}</span>` : ""}</td>
       <td>${tag(ORDER_TAG[o.status], ost(o))}</td>
       <td class="small">${pay}</td>
-      <td class="actions"><div class="row"><a class="btn sm ghost" href="/ovh/${encodeURIComponent(ep)}/orders/${encodeURIComponent(o.orderId)}">${T('进度')}</a>${o.url ? `<a class="btn sm ghost" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${ICON("link")} ${o.paid || o.status === "cancelled" ? T('单据') : T('付款')}</a>` : ""}</div></td>
+      <td class="actions"><div class="row"><a class="btn sm ghost" href="${orderHref}">${T('进度')}</a>${o.status === "notPaid" ? `<a class="btn sm" href="${orderHref}/payment">${T('核对付款')}</a>` : ""}${o.url ? `<a class="btn sm ghost" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${ICON("link")} ${o.status === "notPaid" ? T('去 OVH 付款') : T('单据')}</a>` : ""}</div></td>
     </tr>`;
   }
 
