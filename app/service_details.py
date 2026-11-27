@@ -1,5 +1,9 @@
 """Account-scoped OVH service inspection and explicit VPS power actions."""
-from urllib.parse import quote
+import ipaddress
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote, urlsplit
 
 from . import account as A
 from . import ovh_views as OV
@@ -7,6 +11,13 @@ from .i18n import T, TDict
 
 SERVER_SECTIONS = TDict({"maintenance": "维护与安装", "network": "网络与防护", "options": "备份与服务选项"})
 VPS_ACTIONS = TDict({"start": "开机", "stop": "关机", "reboot": "重启服务器", "createSnapshot": "创建 VPS 快照"})
+VPS_MAINTENANCE = TDict({"system": "系统与快照", "dns": "反向 DNS"})
+RENEW_MODES = TDict({"automatic": "自动续费", "manual": "手动续费"})
+CONSOLE_DOMAINS = ("ovh.net", "ovh.com", "ovhcloud.com")
+
+
+class InvalidServiceAction(ValueError):
+    pass
 
 
 def _heading(title, rows=None, error="", failed=0):
@@ -91,7 +102,7 @@ def vps_detail(c, name):
     root = _vps_path(c, name)
     display = OV.vps_summary(c, name)
     sections = [
-        _object(c, root, "/distribution", T("操作系统"), [("name", T("名称")), ("distribution", T("发行版"))]),
+        _object(c, root, "/images/current", T("操作系统"), [("name", T("名称"))]),
         _object(c, root, "/automatedBackup", T("自动备份"), [("state", T("状态")), ("schedule", T("时间")), ("rotation", T("保留数量"))]),
         _object(c, root, "/snapshot", T("VPS 快照"), [("creationDate", T("创建时间")), ("description", T("描述")), ("region", T("区域"))]),
         _details(c, root, "/tasks", T("最近的 OVH 任务"),
@@ -114,3 +125,175 @@ def request_vps_action(c, name, action, description=""):
             raise A.Denied() from None
         raise
     return task.get("id")
+
+
+def _image(c, root, image_id):
+    return OV._read(c, f"{root}/images/available/{quote(image_id, safe='')}")[0] or {}
+
+
+def _address(c, root, address):
+    data, error = OV._read(c, f"{root}/ips/{quote(address, safe=':')}")
+    return {"address": address, "reverse": (data or {}).get("reverse") or "", "error": error}
+
+
+def vps_maintenance(c, name, tab):
+    root = _vps_path(c, name)
+    if tab == "dns":
+        addresses, error = OV._read(c, root + "/ips")
+        with ThreadPoolExecutor(max_workers=A.WORKERS) as pool:
+            rows = list(pool.map(lambda address: _address(c, root, address), (addresses or [])[:24]))
+        return {"addresses": rows, "error": error}
+    ids, image_error = OV._read(c, root + "/images/available")
+    keys, _ = OV._read(c, "/me/sshKey")
+    snapshot, snapshot_error = OV._read(c, root + "/snapshot")
+    with ThreadPoolExecutor(max_workers=A.WORKERS) as pool:
+        images = [{"id": image_id, "name": image.get("name") or image_id}
+                  for image_id, image in zip(ids or [], pool.map(lambda image_id: _image(c, root, image_id), ids or []))]
+    return {"images": sorted(images, key=lambda image: image["name"].casefold()), "ssh_keys": sorted(keys or []),
+            "snapshot": snapshot or {}, "snapshot_error": snapshot_error, "image_error": image_error}
+
+
+def request_vps_rebuild(c, name, image_id, ssh_key, public_key=""):
+    root = _vps_path(c, name)
+    if not image_id or image_id not in (A._get(c, root + "/images/available") or []):
+        raise InvalidServiceAction(T("OVH 当前未向这台 VPS 提供所选镜像。"))
+    data = {"imageId": image_id}
+    if ssh_key and public_key:
+        raise InvalidServiceAction(T("请选择已登记的密钥或粘贴公钥，两者选一。"))
+    if ssh_key:
+        if ssh_key not in (A._get(c, "/me/sshKey") or []):
+            raise InvalidServiceAction(T("请选择 OVH 账户已登记的 SSH 密钥。"))
+        data["sshKey"] = ssh_key
+    if public_key:
+        try:
+            data["publicSshKey"] = A._public_ssh_key(public_key)
+        except A.InvalidPublicKey:
+            raise InvalidServiceAction(T("请粘贴一行有效的 OpenSSH 公钥")) from None
+    return (_write(c.post, root + "/rebuild", **data) or {}).get("id")
+
+
+def request_vps_snapshot_change(c, name, action, snapshot_id):
+    root = _vps_path(c, name) + "/snapshot"
+    snapshot = A._get(c, root) or {}
+    if not snapshot_id or not snapshot.get("id") or str(snapshot["id"]) != snapshot_id:
+        raise InvalidServiceAction(T("VPS 快照已变化，请刷新后重新确认。"))
+    if action == "restore":
+        return (_write(c.post, root + "/revert") or {}).get("id")
+    if action == "delete":
+        return (_write(c.delete, root) or {}).get("id")
+    raise ValueError(action)
+
+
+def change_vps_reverse(c, name, address, reverse):
+    root = _vps_path(c, name)
+    try:
+        ip = ipaddress.ip_address(address)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.scope_id is not None:
+            raise ValueError()
+    except ValueError:
+        raise InvalidServiceAction(T("请选择这台 VPS 的 IP 地址。")) from None
+    addresses = A._get(c, root + "/ips") or []
+    owned = next((value for value in addresses if ipaddress.ip_address(value) == ip), None)
+    if owned is None:
+        raise InvalidServiceAction(T("请选择这台 VPS 的 IP 地址。"))
+    raw = reverse.strip()
+    hostname = raw.removesuffix(".").lower()
+    try:
+        hostname = hostname.encode("idna").decode("ascii")
+    except UnicodeError:
+        raise InvalidServiceAction(T("请输入有效的反向 DNS 主机名。")) from None
+    if raw and (len(hostname) > 253 or "." not in hostname or not any(ch.isalpha() for ch in hostname)
+                     or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in hostname.split("."))):
+        raise InvalidServiceAction(T("请输入有效的反向 DNS 主机名。"))
+    _write(c.put, f"{root}/ips/{quote(owned, safe=':')}", reverse=hostname)
+
+
+def _write(method, path, **params):
+    try:
+        return method(path, **params)
+    except Exception as exc:
+        if A._is_denied(exc):
+            raise A.Denied() from None
+        raise
+
+
+def open_console(c, name, kind, source_ip):
+    if kind == "vps":
+        value = _write(c.post, _vps_path(c, name) + "/getConsoleUrl")
+    else:
+        root = A._owned_server_path(c, name)
+        path = root + "/features/ipmi"
+        ipmi = A._get(c, path) or {}
+        supported = ipmi.get("supportedFeatures") or {}
+        access = next((key for key in ("kvmipHtml5URL", "serialOverLanURL") if supported.get(key) is True), None)
+        if not access:
+            raise InvalidServiceAction(T("OVH 未为这台服务器提供网页控制台。"))
+        params = {"type": access, "ttl": 5}
+        try:
+            ip = ipaddress.ip_address(source_ip)
+            if ip.version == 4 and ip.is_global:
+                params["ipToAllow"] = str(ip)
+        except ValueError:
+            pass
+        task = _write(c.post, path + "/access", **params) or {}
+        task_id = task.get("taskId")
+        if type(task_id) is not int or task_id <= 0:
+            raise InvalidServiceAction(T("OVH 未返回可用的控制台任务。"))
+        for _ in range(9):
+            status = task.get("status")
+            if status == "done":
+                break
+            if status in ("cancelled", "customerError", "ovhError"):
+                raise InvalidServiceAction(T("OVH 未能开启网页控制台。"))
+            time.sleep(1.5)
+            task = A._get(c, f"{root}/task/{task_id}") or {}
+        if task.get("status") != "done":
+            raise InvalidServiceAction(T("OVH 正在准备控制台，请稍后到官方面板核对。"))
+        value = (A._get(c, path + "/access", type=access) or {}).get("value")
+    return _console_url(value)
+
+
+def _console_url(value):
+    if isinstance(value, str) and not any(ord(ch) < 32 or ch.isspace() or ch == "\\" for ch in value):
+        try:
+            url = urlsplit(value)
+            host = url.hostname or ""
+            if (url.scheme == "https" and url.port in (None, 443) and url.username is None and url.password is None
+                    and any(host.endswith("." + domain) or host == domain for domain in CONSOLE_DOMAINS)):
+                return value
+        except ValueError:
+            pass
+    raise InvalidServiceAction(T("OVH 返回的控制台地址无法安全打开，请在官方面板进入控制台。"))
+
+
+def renewal_settings(c, name, kind):
+    root = _vps_path(c, name) if kind == "vps" else A._owned_server_path(c, name)
+    legacy = A._get(c, root + "/serviceInfos") or {}
+    service_id = legacy.get("serviceId")
+    if type(service_id) is not int or service_id <= 0:
+        return {"error": "unavailable"}
+    response, error = OV._read(c, f"/services/{service_id}")
+    if error:
+        return {"error": error}
+    billing = (response or {}).get("billing") or {}
+    renew = billing.get("renew") or {}
+    current = renew.get("current") or {}
+    modes = (renew.get("capacities") or {}).get("mode") or []
+    lifecycle = (billing.get("lifecycle") or {}).get("current") or {}
+    termination = any(isinstance(action, str) and action.startswith("terminate") for action in lifecycle.get("pendingActions") or [])
+    old = legacy.get("renew") or {}
+    locked = old.get("forced") is True or old.get("deleteAtExpiration") is True or termination
+    mode, period = current.get("mode") or "", current.get("period") or ""
+    return {"service_id": service_id, "mode": mode, "period": period, "expiration": legacy.get("expiration"),
+            "modes": [x for x in RENEW_MODES if x in modes], "locked": locked,
+            "editable": not locked and mode in RENEW_MODES and bool(re.fullmatch(r"P[1-9][0-9]*[MY]", period))}
+
+
+def change_renewal(c, name, kind, original_mode, original_period, mode):
+    settings = renewal_settings(c, name, kind)
+    if not settings.get("editable") or mode not in settings.get("modes", []):
+        raise InvalidServiceAction(T("OVH 当前未允许修改这台机器的续费方式。"))
+    if (settings["mode"], settings["period"]) != (original_mode, original_period):
+        raise InvalidServiceAction(T("续费方式或周期已改变，请刷新后重新确认。"))
+    if mode != settings["mode"]:
+        _write(c.put, f"/services/{settings['service_id']}", renew={"mode": mode, "period": settings["period"]})

@@ -14,6 +14,14 @@
     <dt>IP</dt><dd class="mono wrap"><span data-private>{{ vps.ips|join(', ') or '–' }}</span></dd>
     <dt>{{ _("到期") }}</dt><dd>{{ vps.expiration or '–' }}{% if vps.renew %} · {{ vps.renew }}{% endif %}</dd>
   </dl>
+  <div class="row">
+    <a class="btn" href="{{ request.url_for('vps_maintenance', endpoint=endpoint, name=vps.name) }}">{{ _("系统与快照") }}</a>
+    <a class="btn" href="{{ request.url_for('vps_maintenance', endpoint=endpoint, name=vps.name) }}?tab=dns">{{ _("反向 DNS") }}</a>
+    <a class="btn" href="{{ request.url_for('vps_renewal', endpoint=endpoint, name=vps.name) }}">{{ _("续费方式") }}</a>
+    <form method="post" action="{{ request.url_for('vps_console', endpoint=endpoint, name=vps.name) }}" target="_blank" rel="noopener noreferrer" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ _("网页控制台") }}</button>
+    </form>
+  </div>
   <form method="post" action="{{ request.url_for('vps_action', endpoint=endpoint, name=vps.name) }}" class="row">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% for action in ('start', 'stop', 'reboot') %}

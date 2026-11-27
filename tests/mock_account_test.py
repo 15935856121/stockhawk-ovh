@@ -13,6 +13,7 @@ os.environ.setdefault("DATA_DIR", "/tmp/ovh-acct-test")
 os.makedirs(os.environ["DATA_DIR"], exist_ok=True)
 
 from app import account as A  # noqa: E402
+from app import service_details as SD  # noqa: E402
 from app import ovh_engine as E  # noqa: E402
 from app import ovh_views as V  # noqa: E402
 from tests.fake_account import FakeAccountOVH as F  # noqa: E402
@@ -92,7 +93,18 @@ class FakeViews(F):
         self.writes.append((path, kwargs))
         if path == "/support/tickets/create":
             return {"ticketId": 102}
+        if path.endswith("/getConsoleUrl"):
+            return "https://console.example.ovhcloud.com/fixture"
+        if path.endswith("/features/ipmi/access"):
+            return {"taskId": 801, "status": "done"}
         return {"id": 91}
+
+    def put(self, path, **kwargs):
+        self.writes.append((path, kwargs))
+
+    def delete(self, path, **kwargs):
+        self.writes.append((path, kwargs))
+        return {"id": 92}
 
     def _get(self, path, **kw):
         if path == self.root:
@@ -187,6 +199,10 @@ def test_view_routes():
             ("/servers/ovh-eu/ns3141592.ip-203-0-113.eu/inspection", "diskReplacement"),
             ("/servers/ovh-eu/ns3141592.ip-203-0-113.eu/inspection?section=network", "Firewall"),
             ("/vps/ovh-eu/vps-98a1c2d3.vps.ovh.net", "Before upgrade"),
+            ("/vps/ovh-eu/vps-98a1c2d3.vps.ovh.net/maintenance", "debian-fixture"),
+            ("/vps/ovh-eu/vps-98a1c2d3.vps.ovh.net/maintenance?tab=dns", "relay.example.test"),
+            ("/vps/ovh-eu/vps-98a1c2d3.vps.ovh.net/renewal", "P1Y"),
+            ("/servers/ovh-eu/ns3141592.ip-203-0-113.eu/renewal", "P1Y"),
             ("/ovh/ovh-eu/support", "Dedicated server delivery update"),
             ("/ovh/ovh-eu/support/101", "The service is being prepared."),
         ):
@@ -211,10 +227,64 @@ def test_view_routes():
                                data={"action": "createSnapshot", "description": "Fixture", "csrf": token})
         check(response.status_code == 303 and FakeViews.writes[-1] == ("/vps/vps-98a1c2d3.vps.ovh.net/createSnapshot", {"description": "Fixture"}),
               "web: confirmed VPS snapshot uses the owned service")
+        vps = "/vps/ovh-eu/vps-98a1c2d3.vps.ovh.net"
+        total = len(FakeViews.writes)
+        response = client.post(vps + "/maintenance", headers=headers, data={"action": "restore", "csrf": token, "snapshot_id": "101"})
+        check(response.status_code == 400 and len(FakeViews.writes) == total, "web: restoring a snapshot requires service name confirmation")
+        response = client.post(vps + "/console", headers=headers, follow_redirects=False, data={"csrf": token})
+        check(response.status_code == 303 and response.headers.get("location") == "https://console.example.ovhcloud.com/fixture",
+              "web: VPS console redirects to the official session")
+        dedicated = "/servers/ovh-eu/ns3141592.ip-203-0-113.eu/console"
+        response = client.post(dedicated, headers=headers, follow_redirects=False, data={"csrf": token})
+        check(response.status_code == 303 and FakeViews.writes[-1][1] == {"type": "serialOverLanURL", "ttl": 5},
+              "web: server console chooses an actually supported web access type")
+        response = client.post(vps + "/maintenance", headers=headers, follow_redirects=False,
+                               data={"action": "restore", "csrf": token, "snapshot_id": "101", "confirm_name": "vps-98a1c2d3.vps.ovh.net"})
+        check(response.status_code == 303 and FakeViews.writes[-1][0].endswith("/snapshot/revert"),
+              "web: confirmed VPS restore uses the current snapshot")
+        response = client.post(vps + "/renewal", headers=headers, follow_redirects=False,
+                               data={"csrf": token, "mode": "manual", "confirm": "yes", "current_mode": "automatic", "current_period": "P1Y"})
+        check(response.status_code == 303 and FakeViews.writes[-1] == ("/services/8801", {"renew": {"mode": "manual", "period": "P1Y"}}),
+              "web: renewal switch preserves the exact existing period")
     app.dependency_overrides.pop(require_user)
 
 
 test_view_routes()
+
+vps_name = "vps-98a1c2d3.vps.ovh.net"
+service_fake = FakeViews()
+for bad_request in (
+    lambda: SD.request_vps_rebuild(service_fake, vps_name, "foreign-template", ""),
+    lambda: SD.request_vps_rebuild(service_fake, vps_name, "debian-fixture", "foreign-key"),
+    lambda: SD.request_vps_snapshot_change(service_fake, vps_name, "delete", "100"),
+    lambda: SD.change_vps_reverse(service_fake, vps_name, "203.0.113.19", "foreign.example.test"),
+    lambda: SD.change_vps_reverse(service_fake, vps_name, "198.51.100.210", "https://invalid.example.test"),
+    lambda: SD._console_url("https://ovhcloud.com.not-ovh.example/"),
+    lambda: SD.change_renewal(service_fake, vps_name, "vps", "automatic", "P1M", "manual"),
+):
+    before = len(service_fake.writes)
+    try:
+        bad_request()
+    except SD.InvalidServiceAction:
+        check(len(service_fake.writes) == before, "service guards reject foreign or stale parameters before writing")
+    else:
+        check(False, "service guards reject foreign or stale parameters before writing")
+
+SD.request_vps_rebuild(service_fake, vps_name, "debian-fixture", "fixture-key")
+check(service_fake.writes[-1][1] == {"imageId": "debian-fixture", "sshKey": "fixture-key"}, "rebuild uses the current image API")
+SD.change_vps_reverse(service_fake, vps_name, "2001:db8:403:99::1", "Node.Example.Test.")
+check(service_fake.writes[-1] == (f"/vps/{vps_name}/ips/2001:db8:403:99::1", {"reverse": "node.example.test"}),
+      "reverse DNS normalizes the hostname on an owned IPv6 address")
+with patch.object(service_fake, "get", return_value={"billing": {"renew": {"capacities": {"mode": ["automatic"]},
+                  "current": {"mode": "automatic", "period": "P1Y"}}}}) as read:
+    read.side_effect = [[vps_name], {"serviceId": 8801, "renew": {"forced": False}}, read.return_value]
+    before = len(service_fake.writes)
+    try:
+        SD.change_renewal(service_fake, vps_name, "vps", "automatic", "P1Y", "manual")
+    except SD.InvalidServiceAction:
+        check(len(service_fake.writes) == before, "renewal refuses a mode missing from this service's capabilities")
+    else:
+        check(False, "renewal refuses a mode missing from this service's capabilities")
 
 
 # cache: immediate return, background fetch, TTL, refresh gap

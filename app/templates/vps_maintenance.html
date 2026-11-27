@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% from "_macros.html" import ovh_problem, ovh_time %}
+{% block title %}{{ tabs[tab] }} · {{ service_name }}{% endblock %}
+{% block content %}
+<div class="pagehead"><div><h1>{{ tabs[tab] }}</h1><p class="mono wrap"><span data-private>{{ service_name }}</span></p></div>
+  <a class="btn" href="{{ request.url_for('vps_detail', endpoint=endpoint, name=service_name) }}">{{ _("返回 VPS 详情") }}</a>
+</div>
+<nav class="row card" aria-label="{{ _("VPS 维护") }}">
+  {% for key in tabs %}<a class="btn {{ 'primary' if key == tab }}"{% if key == tab %} aria-current="page"{% endif %} href="?tab={{ key }}">{{ tabs[key] }}</a>{% endfor %}
+</nav>
+{% set target = request.url_for('vps_maintenance_action', endpoint=endpoint, name=service_name) %}
+{% if tab == 'dns' %}
+<section class="card">
+  <h2>{{ _("反向 DNS") }}</h2>
+  {% if error %}<p class="muted">{{ ovh_problem(error) }}</p>{% endif %}
+  {% for item in addresses %}
+  <form method="post" action="{{ target }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="reverse">
+    <input type="hidden" name="address" value="{{ item.address }}">
+    <label for="reverse-{{ loop.index }}"><span class="mono" data-private>{{ item.address }}</span></label>
+    {% if item.error %}<p class="muted">{{ ovh_problem(item.error) }}</p>{% else %}<div class="row">
+      <input id="reverse-{{ loop.index }}" data-private name="reverse" value="{{ item.reverse }}" maxlength="253" autocomplete="off" placeholder="{{ _('留空清除反向解析') }}">
+      <button>{{ _("保存反向 DNS") }}</button>
+    </div>{% endif %}
+  </form>
+  {% else %}{% if not error %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}{% endfor %}
+</section>
+{% else %}
+<div class="grid2">
+  <section class="card">
+    <h2>{{ _("重装 VPS") }}</h2>
+    {% if image_error %}<p class="muted">{{ ovh_problem(image_error) }}</p>{% elif images %}
+    <p class="muted">{{ _("重装会清空 VPS 系统盘上的数据。") }}</p>
+    <form method="post" action="{{ target }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="rebuild">
+      <label for="vps-image">{{ _("系统镜像") }}</label>
+      <select id="vps-image" name="image_id" required><option value="" disabled selected>{{ _("选择镜像") }}</option>{% for image in images %}<option value="{{ image.id }}">{{ image.name }}</option>{% endfor %}</select>
+      {% if ssh_keys %}<label for="vps-key">{{ _("OVH 已登记的 SSH 密钥") }}</label>
+      <select id="vps-key" name="ssh_key"><option value="">{{ _("可选") }}</option>{% for key in ssh_keys %}<option value="{{ key }}">{{ key }}</option>{% endfor %}</select>{% endif %}
+      <label for="vps-public-key">{{ _("登录 SSH 公钥") }} <span class="hint">{{ _("可选") }}</span></label>
+      <textarea id="vps-public-key" name="public_key" maxlength="4096" rows="2" autocomplete="off" spellcheck="false" class="mono"></textarea>
+      <label for="rebuild-confirm">{{ _("输入 VPS 服务名确认") }}</label><input id="rebuild-confirm" name="confirm_name" maxlength="253" required autocomplete="off" spellcheck="false">
+      <button class="danger">{{ _("提交重装") }}</button>
+    </form>
+    {% else %}<p class="muted">{{ _("OVH 当前没有返回可用镜像。") }}</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>{{ _("VPS 快照") }}</h2>
+    {% if snapshot_error %}<p class="muted">{{ ovh_problem(snapshot_error) }}</p>{% elif snapshot.id %}
+    <dl class="kv"><dt>{{ _("创建时间") }}</dt><dd>{{ ovh_time(snapshot.creationDate) }}</dd><dt>{{ _("描述") }}</dt><dd>{{ snapshot.description or '–' }}</dd></dl>
+    <p class="muted">{{ _("恢复快照会覆盖快照之后写入的数据。") }}</p>
+    <form method="post" action="{{ target }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="snapshot_id" value="{{ snapshot.id }}">
+      <label for="snapshot-confirm">{{ _("输入 VPS 服务名确认") }}</label><input id="snapshot-confirm" name="confirm_name" maxlength="253" required autocomplete="off" spellcheck="false">
+      <div class="row"><button class="danger" name="action" value="restore">{{ _("恢复快照") }}</button><button name="action" value="delete" data-confirm="{{ _('确认删除这份 VPS 快照？') }}">{{ _("删除快照") }}</button></div>
+    </form>
+    {% else %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}
+  </section>
+</div>
+{% endif %}
+{% endblock %}

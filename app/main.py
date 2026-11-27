@@ -1584,6 +1584,114 @@ async def vps_action(endpoint: str, name: str, request: Request, user: User = De
     return redirect(f"/vps/{endpoint}/{name}")
 
 
+@app.get("/vps/{endpoint}/{name}/maintenance", response_class=HTMLResponse)
+async def vps_maintenance(endpoint: str, name: str, request: Request, tab: str = "system",
+                          user: User = Depends(require_user)):
+    c = _server_client(user, endpoint, name)
+    if tab not in SD.VPS_MAINTENANCE:
+        raise HTTPException(404)
+    if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    view = await _read_service_view(SD.vps_maintenance, c, name, tab)
+    return render(request, "vps_maintenance.html", user, endpoint=endpoint, service_name=name,
+                  tab=tab, tabs=SD.VPS_MAINTENANCE, **view)
+
+
+@app.post("/vps/{endpoint}/{name}/maintenance")
+async def vps_maintenance_action(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
+    form = await form_csrf(request)
+    c = _server_client(user, endpoint, name)
+    action = form.get("action")
+    if action not in ("rebuild", "restore", "delete", "reverse"):
+        raise HTTPException(400)
+    if action != "reverse" and form.get("confirm_name") != name:
+        raise HTTPException(400, T("请输入页面显示的 VPS 服务名确认操作。"))
+    if not limiter.check(f"vps_maintenance:{user.id}:{endpoint}:{name}", 1, 8):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    tab = "dns" if action == "reverse" else "system"
+    try:
+        if action == "rebuild":
+            await asyncio.to_thread(SD.request_vps_rebuild, c, name, str(form.get("image_id") or ""),
+                                    str(form.get("ssh_key") or ""), str(form.get("public_key") or "").strip())
+        elif action in ("restore", "delete"):
+            await asyncio.to_thread(SD.request_vps_snapshot_change, c, name, action, str(form.get("snapshot_id") or ""))
+        else:
+            await asyncio.to_thread(SD.change_vps_reverse, c, name, str(form.get("address") or ""), str(form.get("reverse") or ""))
+        audit(request, user.id, "vps_" + action, f"{endpoint}/{name}")
+        flash(request, T("已提交 VPS 操作。"))
+    except SD.InvalidServiceAction as exc:
+        flash(request, str(exc), "err")
+    except A.ServerNotFound:
+        raise HTTPException(404) from None
+    except A.Denied:
+        flash(request, T("OVH 密钥缺少此操作的权限"), "err")
+    except Exception:
+        flash(request, T("OVH 未确认操作结果，请核对当前状态和最近任务"), "err")
+    return redirect(f"/vps/{endpoint}/{name}/maintenance?tab={tab}")
+
+
+@app.post("/servers/{endpoint}/{name}/console", name="server_console")
+@app.post("/vps/{endpoint}/{name}/console", name="vps_console")
+async def service_console(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
+    await form_csrf(request)
+    c = _server_client(user, endpoint, name)
+    kind = "vps" if request.scope["route"].name == "vps_console" else "servers"
+    if not limiter.check(f"console:{user.id}:{endpoint}:{name}", 1, 20):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    try:
+        url = await asyncio.to_thread(SD.open_console, c, name, kind, client_ip(request))
+        audit(request, user.id, "service_console", f"{endpoint}/{name}")
+        return RedirectResponse(url, status_code=303, headers={"Referrer-Policy": "no-referrer"})
+    except SD.InvalidServiceAction as exc:
+        flash(request, str(exc), "err")
+    except A.ServerNotFound:
+        raise HTTPException(404) from None
+    except A.Denied:
+        flash(request, T("OVH 密钥缺少此操作的权限"), "err")
+    except Exception:
+        flash(request, T("暂时无法打开网页控制台，请到 OVH 官方面板核对。"), "err")
+    return redirect(f"/{kind}/{endpoint}/{name}")
+
+
+@app.get("/servers/{endpoint}/{name}/renewal", name="server_renewal", response_class=HTMLResponse)
+@app.get("/vps/{endpoint}/{name}/renewal", name="vps_renewal", response_class=HTMLResponse)
+async def service_renewal(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
+    c = _server_client(user, endpoint, name)
+    kind = "vps" if request.scope["route"].name == "vps_renewal" else "servers"
+    if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    renewal = await _read_service_view(SD.renewal_settings, c, name, kind)
+    return render(request, "service_renewal.html", user, endpoint=endpoint, service_name=name, kind=kind,
+                  renewal=renewal, mode_names=SD.RENEW_MODES)
+
+
+@app.post("/servers/{endpoint}/{name}/renewal", name="server_renewal_action")
+@app.post("/vps/{endpoint}/{name}/renewal", name="vps_renewal_action")
+async def service_renewal_action(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
+    form = await form_csrf(request)
+    c = _server_client(user, endpoint, name)
+    kind = "vps" if request.scope["route"].name == "vps_renewal_action" else "servers"
+    mode = str(form.get("mode") or "")
+    if mode not in SD.RENEW_MODES or form.get("confirm") != "yes":
+        raise HTTPException(400, T("请选择并确认续费方式。"))
+    if not limiter.check(f"renewal:{user.id}:{endpoint}:{name}", 1, 8):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    try:
+        await asyncio.to_thread(SD.change_renewal, c, name, kind, str(form.get("current_mode") or ""),
+                                str(form.get("current_period") or ""), mode)
+        audit(request, user.id, "service_renewal", f"{endpoint}/{name} {mode}")
+        flash(request, T("已保存续费方式。"))
+    except SD.InvalidServiceAction as exc:
+        flash(request, str(exc), "err")
+    except A.ServerNotFound:
+        raise HTTPException(404) from None
+    except A.Denied:
+        flash(request, T("OVH 密钥缺少此操作的权限"), "err")
+    except Exception:
+        flash(request, T("OVH 未确认续费设置，请刷新并核对。"), "err")
+    return redirect(f"/{kind}/{endpoint}/{name}/renewal")
+
+
 @app.get("/servers/{endpoint}/{name}/network", response_class=HTMLResponse)
 async def server_network(endpoint: str, name: str, request: Request, period: str = "daily",
                          user: User = Depends(require_user)):

@@ -196,6 +196,12 @@ class FakeAccountOVH:
         if path == "/me/notification/email/history/503":
             return {"id": 503, "date": _iso(6, 9), "subject": "[OVHcloud] Order #231874012 awaiting payment / fraud review",
                     "body": "Order #231874012 is awaiting payment confirmation."}
+        if path == "/me/sshKey":
+            return ["fixture-key"]
+        if path in ("/services/8801", "/services/8802"):
+            return {"billing": {"renew": {"current": {"mode": "automatic", "period": "P1Y"},
+                                         "capacities": {"mode": ["automatic", "manual"]}},
+                                "lifecycle": {"current": {"pendingActions": []}}}}
         if path == "/support/tickets":
             return [] if m == "empty" else [101]
         if path == "/support/tickets/101":
@@ -216,12 +222,16 @@ class FakeAccountOVH:
                             "model": {"name": "vps-le-4-8-160", "offer": "VPS Value", "version": "2025v1",
                                       "vcore": 4, "memory": 8192, "disk": 160}}
                 if vrest == "serviceInfos":
-                    return {"creation": _day(-60), "expiration": _day(12), "status": "ok",
+                    return {"creation": _day(-60), "expiration": _day(12), "status": "ok", "serviceId": 8801,
                             "renew": {"automatic": True, "period": 1, "deleteAtExpiration": False}}
                 if vrest == "ips":
                     return ["198.51.100.210", "2001:db8:403:99::1"]
-                if vrest == "distribution":
-                    return {"name": "Debian 12", "distribution": "debian"}
+                if vrest in ("images/current", "images/available/debian-fixture"):
+                    return {"id": "debian-fixture", "name": "Debian 12"}
+                if vrest == "images/available":
+                    return ["debian-fixture"]
+                if vrest in ("ips/198.51.100.210", "ips/2001:db8:403:99::1"):
+                    return {"reverse": "relay.example.test"}
                 if vrest == "automatedBackup":
                     return {"state": "enabled", "schedule": "02:00", "rotation": 7}
                 if vrest == "snapshot":
@@ -236,6 +246,8 @@ class FakeAccountOVH:
                 return list(SERVERS)
             s = SERVERS.get(p[2]) or self._404(path)
             rest = "/".join(p[3:])
+            if rest == "serviceInfos" and p[2] == "ns3141592.ip-203-0-113.eu":
+                return {**s["si"], "serviceId": 8802}
             if rest == "boot":
                 return [1, 2]
             if rest == "boot/1":
@@ -252,6 +264,11 @@ class FakeAccountOVH:
                 return {"type": "diskReplacement", "date": _iso(5)}
             if rest == "features/firewall":
                 return {"enabled": False, "mode": "manual", "model": "example"}
+            if rest == "features/ipmi":
+                return {"supportedFeatures": {"kvmipHtml5URL": False, "serialOverLanURL": True}}
+            if rest == "features/ipmi/access":
+                assert kw["type"] == "serialOverLanURL"
+                return {"value": "https://console.example.ovhcloud.com/fixture"}
             if rest == "task":
                 return [801, 800]
             if rest == "task/801":

@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% from "_macros.html" import ovh_problem %}
+{% block title %}{{ _("续费方式") }}{% endblock %}
+{% block content %}
+<div class="pagehead"><div><h1>{{ _("续费方式") }}</h1><p class="mono wrap"><span data-private>{{ service_name }}</span> · {{ endpoint }}</p></div>
+  <a class="btn" href="/{{ kind }}/{{ endpoint }}/{{ service_name }}">{{ _("返回服务器详情") }}</a>
+</div>
+<section class="card">
+  {% if renewal.error %}<p>{{ ovh_problem(renewal.error) }}</p>{% else %}
+  <dl class="kv">
+    <dt>{{ _("当前续费方式") }}</dt><dd>{{ mode_names.get(renewal.mode, renewal.mode) or '–' }}</dd>
+    <dt>{{ _("当前续费周期") }}</dt><dd>{{ renewal.period or '–' }}</dd>
+    <dt>{{ _("到期") }}</dt><dd>{{ renewal.expiration or '–' }}</dd>
+  </dl>
+  {% if renewal.editable and renewal.modes %}
+  <form method="post" action="{{ request.url_for('vps_renewal_action' if kind == 'vps' else 'server_renewal_action', endpoint=endpoint, name=service_name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="current_mode" value="{{ renewal.mode }}">
+    <input type="hidden" name="current_period" value="{{ renewal.period }}">
+    <label for="renew-mode">{{ _("切换续费方式，保留当前周期") }}</label>
+    <select id="renew-mode" name="mode" required>
+      <option value="" disabled selected>{{ _("请选择续费方式") }}</option>
+      {% for mode in renewal.modes %}<option value="{{ mode }}">{{ mode_names[mode] }}</option>{% endfor %}
+    </select>
+    <label class="row"><input type="checkbox" name="confirm" value="yes" required>{{ _("我已核对服务、续费方式和周期") }}</label>
+    <button class="primary">{{ _("保存续费方式") }}</button>
+  </form>
+  {% else %}<p class="muted">{{ _("OVH 当前未允许修改这台机器的续费方式。") }}</p>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

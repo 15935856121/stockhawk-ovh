@@ -81,6 +81,7 @@ ACCESS_RULES = [
     {"method": "GET", "path": "/vps/*"},
     {"method": "GET", "path": "/support/tickets"},
     {"method": "GET", "path": "/support/tickets/*"},
+    {"method": "GET", "path": "/services/*"},
 ]
 
 
