@@ -28,14 +28,15 @@ function apply(){var p=pref();d.dataset.theme=(p==="system"?(m.matches?"dark":"l
 apply();window.__theme={pref:pref,apply:apply,set:function(p){try{p==="system"?localStorage.removeItem(k):localStorage.setItem(k,p)}catch(e){}apply();}};
 (m.addEventListener?m.addEventListener("change",apply):m.addListener(apply));
 window.addEventListener("storage",function(e){if(e.key===k)apply();});})();
+try { if (localStorage.getItem("ovhsn.privacy") === "on") document.documentElement.dataset.privacy = "on"; } catch (e) {}
 </script>
 <title>{% block title %}{{ _("OVH 抢购") }}{% endblock %} · StockHawk</title>
 <link rel="icon" href="/static/brand/favicon.ico" sizes="any">
 <link rel="icon" href="/static/brand/stockhawk-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
-<link rel="stylesheet" href="/static/style.css?v=24">
+<link rel="stylesheet" href="/static/style.css?v=25">
 {% if LANG() == 'en' %}<script nonce="{{ csp_nonce }}" type="application/json" id="i18n-data">{{ I18N_JS()|tojson }}</script>{% endif %}
-<script nonce="{{ csp_nonce }}" src="/static/app.js?v=14"></script>
+<script nonce="{{ csp_nonce }}" src="/static/app.js?v=15"></script>
 </head>
 <body>
 {% if user %}
@@ -56,7 +57,7 @@ window.addEventListener("storage",function(e){if(e.key===k)apply();});})();
       {% if user.is_admin %}<a href="/admin" class="{{ 'on' if path.startswith('/admin') }}" title="{{ _('系统状态') }}">{{ ic("cluster") }}<span>{{ _("系统状态") }}</span></a>{% endif %}
     </nav>
     <div class="bottom">
-      <div class="prefs">{{ theme_switch() }}{{ lang_switch() }}</div>
+      <div class="prefs">{{ theme_switch() }}{{ lang_switch() }}<button type="button" class="sm ghost" data-privacy-toggle aria-pressed="false" title="{{ _('隐私打码') }}" aria-label="{{ _('隐私打码') }}">{{ ic("eye") }}</button></div>
       <form method="post" action="/logout" class="me"><input type="hidden" name="csrf" value="{{ csrf }}">
         <span class="avatar">{{ user.username[:1]|upper }}</span>
         <div><b>{{ user.username }}</b><span>{{ _("所有者") if user.is_admin else _("用户") }}</span></div>

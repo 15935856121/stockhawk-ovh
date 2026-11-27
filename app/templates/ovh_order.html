@@ -72,7 +72,7 @@
       {% if summary.ram %}<dt>{{ _("内存") }}</dt><dd>{{ summary.ram }}</dd>{% endif %}
       {% if summary.disks %}<dt>{{ _("硬盘") }}</dt><dd>{{ summary.disks|join(' + ') }}</dd>{% endif %}
       {% if summary.bandwidth %}<dt>{{ _("带宽") }}</dt><dd>{{ summary.bandwidth }}</dd>{% endif %}
-      {% if summary.domain %}<dt>{{ _("关联服务名") }}</dt><dd class="mono">{{ summary.domain }}<button type="button" class="copybtn" data-copy="{{ summary.domain }}" title="{{ _('复制') }}">{{ ic("copy") }}</button></dd>{% endif %}
+      {% if summary.domain %}<dt>{{ _("关联服务名") }}</dt><dd class="mono"><span data-private>{{ summary.domain }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ summary.domain }}" title="{{ _('复制') }}">{{ ic("copy") }}</button></dd>{% endif %}
       {% if summary.ref %}<dt>{{ _("关联单据") }}</dt><dd class="mono">{{ summary.ref }}</dd>{% endif %}
     </dl>
     {% elif items %}
@@ -115,7 +115,7 @@
       {% for it in items %}
       <tr>
         <td class="wrap">{{ it.description or '–' }}{% if it.detailType %} <span class="tag gray">{{ it.detailType }}</span>{% endif %}</td>
-        <td class="mono small muted">{{ it.domain if it.domain and it.domain != '*' else '–' }}</td>
+        <td class="mono small muted">{% if it.domain and it.domain != '*' %}<span data-private>{{ it.domain }}</span>{% else %}–{% endif %}</td>
         <td class="num">{{ it.quantity or 1 }}</td>
         <td class="num">{{ it.total or '–' }}</td>
       </tr>

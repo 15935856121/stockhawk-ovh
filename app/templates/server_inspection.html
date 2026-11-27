@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_macros.html" import service_panels %}
 {% block title %}{{ sections[section] }} · {{ service_name }}{% endblock %}
 {% block content %}
-<div class="pagehead"><div><h1>{{ sections[section] }}</h1><p class="mono wrap"><span>{{ service_name }}</span></p></div>
+<div class="pagehead"><div><h1>{{ sections[section] }}</h1><p class="mono wrap"><span data-private>{{ service_name }}</span></p></div>
   <a class="btn" href="{{ request.url_for('server_detail', endpoint=endpoint, name=service_name) }}">{{ _("返回服务器详情") }}</a>
 </div>
 <nav class="row card" aria-label="{{ _("维护与网络选项") }}">

@@ -35,7 +35,7 @@
   <table class="t"><thead><tr><th>{{ _("时间") }}</th><th>{{ _("账号") }}</th><th>{{ _("操作") }}</th><th>{{ _("详情") }}</th><th>IP</th></tr></thead>
   <tbody id="admin-audit-tbody">{% for a in audits %}<tr data-fitem><td class="mono small">{{ a.ts|lt }}</td><td>{{ names.get(a.user_id, "-" if a.user_id is none else "#%d"|format(a.user_id)) }}</td>
   <td>{% if a.action in ("login_fail", "password_fail", "server_action_unknown") %}<span class="tag red">{{ ACTION_CN.get(a.action, a.action) }}</span>{% elif a.action in ("server_install", "server_reboot", "keys_delete", "logout_all", "password_change") %}<span class="tag amber">{{ ACTION_CN.get(a.action, a.action) }}</span>{% else %}{{ ACTION_CN.get(a.action, a.action) }}{% endif %}</td>
-  <td class="small wrap">{{ a.detail or "–" }}</td><td class="mono small muted">{{ a.ip or "–" }}</td></tr>{% endfor %}</tbody></table>
+  <td class="small wrap">{{ a.detail or "–" }}</td><td class="mono small muted">{% if a.ip %}<span data-private>{{ a.ip }}</span>{% else %}–{% endif %}</td></tr>{% endfor %}</tbody></table>
   <div class="empty" data-filter-empty="admin-audit-tbody" hidden>{{ ic("search") }}{{ _("没有匹配的审计日志") }}</div>
   {% endif %}</div>
   <p class="muted small" style="margin:10px 0 0">{{ _("忘记密码：在服务器上运行") }} <code style="white-space:normal">docker compose exec ovh-sniper python -m app.cli reset-password</code></p>

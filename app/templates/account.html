@@ -44,7 +44,7 @@
       {% else %}<span class="tag gray">{{ ACTION_CN.get(a.action, a.action) }}</span>{% endif %}
     </td>
     <td class="small wrap">{{ a.detail or "–" }}</td>
-    <td class="mono small muted">{{ a.ip or "–" }}</td>
+    <td class="mono small muted">{% if a.ip %}<span data-private>{{ a.ip }}</span>{% else %}–{% endif %}</td>
   </tr>{% endfor %}</tbody></table>
   <div class="empty" data-filter-empty="acct-audit-tbody" hidden>{{ ic("search") }}{{ _("没有匹配的活动记录") }}</div>
   {% endif %}</div>

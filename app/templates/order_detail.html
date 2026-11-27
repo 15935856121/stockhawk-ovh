@@ -81,7 +81,7 @@
     <dt>{{ _("已发送通知") }}</dt>
     <dd>{% for n in o.notified.split(',') if n %}<span class="tag green">{{ _("付款通知") if n == 'paid' else (_("交付通知") if n == 'delivered' else n) }}</span> {% endfor %}</dd>
     {% endif %}
-    {% if spec %}<dt>{{ _("服务器") }}</dt><dd class="mono"><a href="{{ request.url_for('server_detail', endpoint=order_endpoint or 'ovh-eu', name=spec.server) }}">{{ spec.server }}</a><button type="button" class="copybtn" data-copy="{{ spec.server }}" title="{{ _('复制') }}">{{ ic("copy") }}</button>{% if spec.ip %} · {{ spec.ip }}<button type="button" class="copybtn" data-copy="{{ spec.ip }}" title="{{ _('复制 IP') }}">{{ ic("copy") }}</button>{% endif %} <span class="muted small">{{ _("（{0}）", tr(spec.linkedBy)) }}</span></dd>{% endif %}
+    {% if spec %}<dt>{{ _("服务器") }}</dt><dd class="mono"><a href="{{ request.url_for('server_detail', endpoint=order_endpoint or 'ovh-eu', name=spec.server) }}"><span data-private>{{ spec.server }}</span></a><button type="button" class="copybtn" data-copy-private data-copy="{{ spec.server }}" title="{{ _('复制') }}">{{ ic("copy") }}</button>{% if spec.ip %} · <span data-private>{{ spec.ip }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ spec.ip }}" title="{{ _('复制 IP') }}">{{ ic("copy") }}</button>{% endif %} <span class="muted small">{{ _("（{0}）", tr(spec.linkedBy)) }}</span></dd>{% endif %}
     {% if spec and spec.publicBandwidth and (spec.publicBandwidth.bandwidthOut or spec.publicBandwidth.bandwidthIn) %}
     <dt>{{ _("OVH 登记上行") }}</dt><dd>{{ spec.publicBandwidth.bandwidthOut or '–' }}</dd>
     <dt>{{ _("OVH 登记下行") }}</dt><dd>{{ spec.publicBandwidth.bandwidthIn or '–' }}</dd>

@@ -25,7 +25,7 @@
   const fmtDate = s => s ? esc(String(s).slice(0, 10)) : "-";
   const daysTo = s => { const d = new Date(s); return isNaN(d) ? null : Math.ceil((d - Date.now()) / 864e5); };
   const tag = (cls, text, icon) => `<span class="tag ${cls || "gray"}">${icon ? ICON(icon) : ""}${esc(text)}</span>`;
-  const copyBtn = (val, tip) => val ? `<button type="button" class="copybtn" data-copy="${esc(val)}" title="${esc(tip || T('复制'))}" aria-label="${esc(tip || T('复制'))}">${ICON("copy")}</button>` : "";
+  const copyBtn = (val, tip, address = false) => val ? `<button type="button" class="copybtn" ${address ? "data-copy-private " : ""}data-copy="${esc(val)}" title="${esc(tip || T('复制'))}" aria-label="${esc(tip || T('复制'))}">${ICON("copy")}</button>` : "";
   let polls = 0, timer = null, lastData = {}, srvFilter = "all", ordFilter = "all";
 
   function notice(ep, d) {
@@ -46,7 +46,7 @@
   }
 
   function serverCard(ep, s) {
-    if (s.error) return `<div class="srv" data-sstate="err"><div class="srv-h"><div class="srv-n mono">${esc(s.name)}</div>${tag("red", T('读取失败'))}</div><p class="small muted wrap">${esc(s.error)}</p></div>`;
+    if (s.error) return `<div class="srv" data-sstate="err"><div class="srv-h"><div class="srv-n mono"><span data-private>${esc(s.name)}</span></div>${tag("red", T('读取失败'))}</div><p class="small muted wrap">${esc(s.error)}</p></div>`;
     const left = daysTo(s.expiration);
     const soon = left != null && left <= 15;
     const isErr = s.state !== "ok" || (s.serviceStatus && s.serviceStatus !== "ok") || (left != null && left < 0);
@@ -63,7 +63,7 @@
     if (s.reverse && s.reverse !== s.name && s.reverse !== s.displayName) subParts.push(s.reverse);
     const detailUrl = `/servers/${encodeURIComponent(ep)}/${encodeURIComponent(s.name)}`;
     return `<div class="srv" data-sstate="${sstate}">
-      <div class="srv-h"><div class="srv-t"><div class="srv-n mono"><a href="${detailUrl}">${esc(s.name)}</a>${copyBtn(s.name, T('复制服务器名'))}</div>${subParts.length ? `<div class="srv-d">${esc(subParts.join(" · "))}</div>` : ""}</div>
+      <div class="srv-h"><div class="srv-t"><div class="srv-n mono"><a href="${detailUrl}"><span data-private>${esc(s.name)}</span></a>${copyBtn(s.name, T('复制服务器名'), true)}</div>${subParts.length ? `<div class="srv-d"><span data-private>${esc(subParts.join(" · "))}</span></div>` : ""}</div>
         <div class="row nowrap">${tag(STATE_TAG[s.state], s.stateCn, s.state === "ok" ? "check-circle" : "warning")}${svc}</div></div>
       <div class="srv-meta">${s.dcLabel ? `<span>${ICON("environment")}${esc(s.dcLabel)} <span class="mono muted">${esc(s.datacenter)}</span></span>` : ""}
         ${s.model || s.commercialRange ? `<span>${ICON("cloud-server")}${esc(s.model || s.commercialRange)}</span>` : ""}
@@ -73,7 +73,7 @@
         <dt>${T('内存')}</dt><dd>${esc(s.ram || "-")}</dd>
         <dt>${T('硬盘')}</dt><dd>${(s.disks || []).length ? s.disks.map(esc).join("<br>") : "-"}</dd>
         <dt>${T('带宽')}</dt><dd>${bw}</dd>
-        <dt>IP</dt><dd class="mono">${ips.length ? ips.slice(0, 3).map(ip => `<span class="ip-item">${esc(ip)}${copyBtn(ip.split("/")[0], T('复制 IP'))}</span>`).join("<br>") + (s.ipCount > 3 ? ` <span class="muted">${T('等 {0} 个', s.ipCount)}</span>` : "") : "-"}</dd>
+        <dt>IP</dt><dd class="mono">${ips.length ? ips.slice(0, 3).map(ip => `<span class="ip-item"><span data-private>${esc(ip)}</span>${copyBtn(ip.split("/")[0], T('复制 IP'), true)}</span>`).join("<br>") + (s.ipCount > 3 ? ` <span class="muted">${T('等 {0} 个', s.ipCount)}</span>` : "") : "-"}</dd>
         <dt>${T('开通')}</dt><dd>${fmtDate(s.created)}</dd>
         <dt>${T('到期')}</dt><dd>${exp}</dd>
         <dt>${T('续费')}</dt><dd>${esc(s.renew || "-")}</dd>

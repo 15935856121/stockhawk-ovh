@@ -3,11 +3,11 @@
 {% block content %}
 <div class="pagehead">
   <div>
-    <h1>{{ ic("bar-chart") }} {{ _("网卡与流量") }}{% if server_meta and server_meta.displayName %} <span class="muted">· {{ server_meta.displayName }}</span>{% endif %}</h1>
+    <h1>{{ ic("bar-chart") }} {{ _("网卡与流量") }}{% if server_meta and server_meta.displayName %} <span class="muted">· <span data-private>{{ server_meta.displayName }}</span></span>{% endif %}</h1>
     <p>
-      <span class="mono">{{ server_name }}</span><button type="button" class="copybtn" data-copy="{{ server_name }}" title="{{ _('复制') }}">{{ ic("copy") }}</button>
+      <span class="mono" data-private>{{ server_name }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ server_name }}" title="{{ _('复制') }}">{{ ic("copy") }}</button>
       {% if server_meta and server_meta.dcLabel %} · {{ server_meta.dcLabel }}{% endif %}
-      {% if server_meta and server_meta.ip %} · <span class="mono">{{ server_meta.ip }}</span>{% endif %}
+      {% if server_meta and server_meta.ip %} · <span class="mono" data-private>{{ server_meta.ip }}</span>{% endif %}
       {% if server_meta and (server_meta.bandwidthOut or server_meta.bandwidthIn) %} · {{ _("登记带宽") }} ↑ {{ server_meta.bandwidthOut or '–' }} / ↓ {{ server_meta.bandwidthIn or '–' }}{% endif %}
     </p>
   </div>
@@ -32,7 +32,7 @@
 {% for nic in interfaces %}
 <section class="card" data-network>
   <div class="row between">
-    <h2 class="mono" style="margin:0">{{ ic("gateway") }} {{ nic.mac }}<button type="button" class="copybtn" data-copy="{{ nic.mac }}" title="{{ _('复制 MAC') }}">{{ ic("copy") }}</button></h2>
+    <h2 class="mono" style="margin:0">{{ ic("gateway") }} <span data-private>{{ nic.mac }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ nic.mac }}" title="{{ _('复制 MAC') }}">{{ ic("copy") }}</button></h2>
     <div class="row" style="gap:6px">
       {% if nic.vni %}<span class="tag gray mono" title="Virtual Network Interface">{{ nic.vni }}</span>{% endif %}
       <span class="tag {{ 'cyan' if nic.kind == 'public' else ('violet' if nic.kind in ('private', 'vrack') else 'gray') }}">

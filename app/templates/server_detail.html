@@ -6,13 +6,13 @@
   <div>
     <h1 class="wrap">
       {{ ic("cloud-server") }}
-      {{ server.displayName or server.name }}
+      <span data-private>{{ server.displayName or server.name }}</span>
       <span class="tag {{ st_cls }}">{{ ic("check-circle" if server.state == "ok" else "warning") }} {{ server.stateCn }}</span>
       {% if server.serviceStatus and server.serviceStatus != 'ok' %}<span class="tag amber">{{ server.serviceStatusCn }}</span>{% endif %}
       {% if local_lottery %}<span class="tag amber" title="{{ _('实际交付硬件优于目录标称规格') }}">{{ ic("crown-f") }} {{ _("中奖机器") }}</span>{% endif %}
     </h1>
     <p>
-      <span class="mono">{{ server.name }}</span><button type="button" class="copybtn" data-copy="{{ server.name }}" title="{{ _('复制服务器名') }}">{{ ic("copy") }}</button>
+      <span class="mono" data-private>{{ server.name }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ server.name }}" title="{{ _('复制服务器名') }}">{{ ic("copy") }}</button>
       · {{ endpoint }}
       · {{ server.dcLabel or server.datacenter or '–' }}{% if server.datacenter and server.dcLabel %} ({{ server.datacenter|upper }}){% endif %}
       {% if server.commercialRange %} · {{ server.commercialRange }}{% endif %}
@@ -20,8 +20,8 @@
     </p>
   </div>
   <div class="row">
-    <a class="btn primary" href="{{ request.url_for('server_network', endpoint=endpoint, name=server.name) }}">{{ ic("bar-chart") }} {{ _("网卡与流量") }}</a>
     <a class="btn" href="{{ request.url_for('server_inspection', endpoint=endpoint, name=server.name) }}">{{ _("维护与网络选项") }}</a>
+    <a class="btn primary" href="{{ request.url_for('server_network', endpoint=endpoint, name=server.name) }}">{{ ic("bar-chart") }} {{ _("网卡与流量") }}</a>
     {% if local_order %}<a class="btn" href="/orders/{{ local_order.id }}">{{ ic("profile") }} {{ _("交付对比") }}</a>{% endif %}
     {% if MANAGER_URLS.get(endpoint) %}<a class="btn" href="{{ MANAGER_URLS[endpoint] }}{{ server.name|urlencode }}" target="_blank" rel="noopener noreferrer">{{ ic("link") }} {{ _("OVH 控制台") }}</a>{% endif %}
     <a class="btn ghost" href="/#myservers">{{ _("我的服务器") }}</a>
@@ -62,8 +62,8 @@
   <div class="grid2">
     <dl class="srv-kv" style="border-top:0;padding-top:0">
       <dt>{{ _("服务器名") }}</dt>
-      <dd class="mono">{{ server.name }}<button type="button" class="copybtn" data-copy="{{ server.name }}" title="{{ _('复制') }}">{{ ic("copy") }}</button></dd>
-      {% if server.reverse and server.reverse != server.name %}<dt>{{ _("反向解析 (rDNS)") }}</dt><dd class="mono">{{ server.reverse }}<button type="button" class="copybtn" data-copy="{{ server.reverse }}" title="{{ _('复制') }}">{{ ic("copy") }}</button></dd>{% endif %}
+      <dd class="mono"><span data-private>{{ server.name }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ server.name }}" title="{{ _('复制') }}">{{ ic("copy") }}</button></dd>
+      {% if server.reverse and server.reverse != server.name %}<dt>{{ _("反向解析 (rDNS)") }}</dt><dd class="mono"><span data-private>{{ server.reverse }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ server.reverse }}" title="{{ _('复制') }}">{{ ic("copy") }}</button></dd>{% endif %}
       {% if server.description %}<dt>{{ _("机型描述") }}</dt><dd>{{ server.description }}</dd>{% endif %}
       <dt>CPU</dt><dd>{{ server.cpu or '–' }}{% if server.cores %} · {{ server.cores }}C{% if server.threads %}/{{ server.threads }}T{% endif %}{% endif %}{% if server.arch %} <span class="muted small">({{ server.arch }})</span>{% endif %}</dd>
       <dt>{{ _("内存") }}</dt><dd>{{ server.ram or '–' }}</dd>
@@ -78,11 +78,11 @@
       <dt>{{ _("公网 IP") }}</dt>
       <dd class="mono">
         <div class="ip-list">
-          {% if server.ip %}<span class="ip-item"><b>{{ server.ip }}</b><button type="button" class="copybtn" data-copy="{{ server.ip }}" title="{{ _('复制主 IP') }}">{{ ic("copy") }}</button></span>{% else %}–{% endif %}
-          {% for ip in server.ips %}<span class="ip-item muted">{{ ip }}<button type="button" class="copybtn" data-copy="{{ ip }}" title="{{ _('复制 IP') }}">{{ ic("copy") }}</button></span>{% endfor %}
+          {% if server.ip %}<span class="ip-item"><b data-private>{{ server.ip }}</b><button type="button" class="copybtn" data-copy-private data-copy="{{ server.ip }}" title="{{ _('复制主 IP') }}">{{ ic("copy") }}</button></span>{% else %}–{% endif %}
+          {% for ip in server.ips %}<span class="ip-item muted"><span data-private>{{ ip }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ ip }}" title="{{ _('复制 IP') }}">{{ ic("copy") }}</button></span>{% endfor %}
         </div>
       </dd>
-      {% if server.gateway %}<dt>{{ _("IPv4 网关") }}</dt><dd class="mono">{{ server.gateway }}</dd>{% endif %}
+      {% if server.gateway %}<dt>{{ _("IPv4 网关") }}</dt><dd class="mono"><span data-private>{{ server.gateway }}</span></dd>{% endif %}
       <dt>{{ _("网口速率") }}</dt><dd>{% if server.linkSpeed %}{{ server.linkSpeed }} Mbps{% else %}–{% endif %}</dd>
       <dt>{{ _("OVH 登记上行") }}</dt><dd>{{ server.bandwidthOut or '–' }}{% if server.bandwidthTypeCn %} <span class="tag gray">{{ server.bandwidthTypeCn }}</span>{% endif %}</dd>
       <dt>{{ _("OVH 登记下行") }}</dt><dd>{{ server.bandwidthIn or '–' }}</dd>

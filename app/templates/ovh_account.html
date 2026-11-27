@@ -180,8 +180,8 @@
     {% set vkind = ('running' if item.state == 'running' else 'alert') ~ (' soon' if item.daysLeft is not none and item.daysLeft <= 15 else '') %}
     <tr data-fitem data-fkind="{{ vkind }}">
       <td class="name">
-        {% if item.error %}<b class="wrap">{{ item.name }}</b>{% else %}<a class="wrap" href="{{ request.url_for('vps_detail', endpoint=endpoint, name=item.name) }}"><b>{{ item.display or item.name }}</b></a>{% endif %}
-        <div class="small muted mono">{{ item.name }}<button type="button" class="copybtn" data-copy="{{ item.name }}" title="{{ _('复制名称') }}">{{ ic("copy") }}</button></div>
+        {% if item.error %}<b class="wrap" data-private>{{ item.name }}</b>{% else %}<a class="wrap" href="{{ request.url_for('vps_detail', endpoint=endpoint, name=item.name) }}"><b data-private>{{ item.display or item.name }}</b></a>{% endif %}
+        <div class="small muted mono"><span data-private>{{ item.name }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ item.name }}" title="{{ _('复制名称') }}">{{ ic("copy") }}</button></div>
       </td>
       {% if item.error %}<td colspan="6">{{ ovh_problem(item.error) }}</td>{% else %}
       <td>{{ item.zone or '–' }}{% if item.cluster and item.cluster != item.zone %}<div class="small muted mono">{{ item.cluster }}</div>{% endif %}</td>
@@ -197,7 +197,7 @@
       <td class="mono small">
         <div class="ip-list">
           {% for ip in item.ips %}
-          <span class="ip-item">{{ ip }}<button type="button" class="copybtn" data-copy="{{ ip }}" title="{{ _('复制 IP') }}">{{ ic("copy") }}</button></span>
+          <span class="ip-item"><span data-private>{{ ip }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ ip }}" title="{{ _('复制 IP') }}">{{ ic("copy") }}</button></span>
           {% else %}–{% endfor %}
         </div>
       </td>

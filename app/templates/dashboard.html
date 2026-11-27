@@ -161,6 +161,6 @@ refresh(); widget(); setInterval(refresh, 5000); setInterval(widget, 10000);
 {% if account_eps %}<script nonce="{{ csp_nonce }}">
 window.ACCT = {appOrders: {}, guide: {{ guide|tojson }}, tz: {{ TZNAME|tojson }}, want: ["servers"]};
 </script>
-<script nonce="{{ csp_nonce }}" src="/static/account.js?v=10"></script>{% endif %}
+<script nonce="{{ csp_nonce }}" src="/static/account.js?v=11"></script>{% endif %}
 <script nonce="{{ csp_nonce }}" src="/static/dcmap.js?v=2"></script>
 {% endblock %}

@@ -204,6 +204,27 @@ document.addEventListener("submit", e => {
 /* ---- CNY formatting shared by every price display: "≈ ¥1,029.38" ---- */
 const yuan = v => "≈ ¥" + Number(v).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 
+document.addEventListener("DOMContentLoaded", () => {
+  const toggle = document.querySelector("[data-privacy-toggle]");
+  if (!toggle) return;
+  const root = document.documentElement;
+  const originalTitle = document.title;
+  const titleIsPrivate = /^\/(servers|vps)\//.test(location.pathname);
+  function apply(enabled) {
+    if (enabled) root.dataset.privacy = "on";
+    else delete root.dataset.privacy;
+    toggle.setAttribute("aria-pressed", String(enabled));
+    if (titleIsPrivate) document.title = enabled ? "StockHawk" : originalTitle;
+  }
+  apply(root.dataset.privacy === "on");
+  toggle.addEventListener("click", () => {
+    const enabled = root.dataset.privacy !== "on";
+    try { enabled ? localStorage.setItem("ovhsn.privacy", "on") : localStorage.removeItem("ovhsn.privacy"); } catch (_) {}
+    apply(enabled);
+  });
+  window.addEventListener("storage", e => { if (e.key === "ovhsn.privacy") apply(e.newValue === "on"); });
+});
+
 /* ---- Copy-to-clipboard & form auto-helpers (CSP-safe event delegation) ---- */
 document.addEventListener("click", async e => {
   const cp = e.target.closest("[data-copy]");

@@ -108,6 +108,13 @@ def main():
         # mock account data card on dashboard actually rendered (JS i18n path exercised)
         pg.goto(B + "/"); pg.wait_for_timeout(3000)
         ok("dashboard account card rendered in English", "My servers" in pg.inner_text("body"))
+        pg.locator("#myservers [data-private]").first.wait_for()
+        pg.locator("[data-privacy-toggle]").click()
+        ok("privacy control masks server addresses", pg.locator("#myservers [data-private]").first.evaluate(
+            "element => getComputedStyle(element).color") == "rgba(0, 0, 0, 0)")
+        pg.reload()
+        ok("privacy preference persists after reload", pg.locator("[data-privacy-toggle]").get_attribute("aria-pressed") == "true")
+        pg.locator("[data-privacy-toggle]").click()
         # switch to Chinese with the EN/中 switch
         pg.click(".side .langsw button[value=zh]"); pg.wait_for_load_state()
         body = pg.inner_text("body")
