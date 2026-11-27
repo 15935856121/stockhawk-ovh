@@ -235,6 +235,100 @@ with TestClient(app, base_url=B) as c1, TestClient(app, base_url=B) as c2, TestC
     check("IDOR: other user's order check POST -> 404", c2.post(f"/orders/{BO}/check", data={"csrf": t2}).status_code == 404)
     check("IDOR: owner sees own order", c1.get(f"/orders/{BO}").status_code == 200)
 
+    class ServerControlFake(FakeTrack):
+        actions = []
+        server = "/dedicated/server/ns1001.ip-203-0-113.eu"
+
+        def __init__(self, key):
+            self.key = key
+
+        def get(self, path, **kw):
+            if path == "/dedicated/server" and self.key != "bob-ak":
+                return []
+            if path == self.server:
+                return {**super().get(path, **kw), "bootId": 1}
+            if path == self.server + "/boot":
+                return [1, 2]
+            if path.startswith(self.server + "/boot/"):
+                return {"description": "Hard disk", "bootType": "harddisk"} if path.endswith("/1") else {"description": "Rescue", "bootType": "rescue"}
+            if path == self.server + "/install/compatibleTemplates":
+                return {"ovh": ["debian12_64", "debian13_64", "debian12-plesk18_64", "windows2025_64"]}
+            if path == self.server + "/task":
+                return [17]
+            if path == self.server + "/task/17":
+                return {"function": "hardReboot", "status": "done"}
+            return super().get(path, **kw)
+
+        def put(self, path, **kw):
+            self.actions.append(("PUT", path, kw))
+
+        def post(self, path, **kw):
+            self.actions.append(("POST", path, kw))
+            return {"taskId": 42}
+
+    with SessionLocal.begin() as db:
+        for uid, key in ((bob.id, "bob-ak"), (carol.id, "carol-ak")):
+            db.add(Credential(user_id=uid, endpoint="ovh-eu", app_key_enc=enc(key),
+                              app_secret_enc=enc("demo-as"), consumer_key_enc=enc("demo-ck")))
+    E.make_client = lambda ep, ak, *a, **k: ServerControlFake(ak)
+    server_url = "/servers/ovh-eu/ns1001.ip-203-0-113.eu"
+    actions_url = server_url + "/actions"
+    srv = c1.get(server_url)
+    check("server detail: renders hardware, both directions, boot modes and task history", srv.status_code == 200
+          and all(t in srv.text for t in ("Xeon-E 2386G", "500 Mbps", "10 Gbps", "Hard disk", "Rescue", "hardReboot")))
+    check("server detail: rescue and both compatible plain Debian templates are visible", all(t in srv.text for t in (
+        'name="rescue_key"', 'value="debian12_64"', 'value="debian13_64"')) and 'windows2025_64' not in srv.text)
+    check("server detail: cannot read a server owned by another account", c2.get(server_url).status_code == 404)
+    check("server actions: reject cross-account reboot", c2.post(actions_url, data={"csrf": t2, "action": "reboot"}).status_code == 404)
+    token = tok(c1, server_url)
+    r = c1.post(actions_url, headers={"Origin": "https://other.example"}, data={"csrf": token, "action": "reboot"})
+    check("server actions: reject cross-origin reboot", r.status_code == 403)
+    c1.post(actions_url, data={"csrf": token, "action": "boot", "boot_id": "99"}, follow_redirects=False)
+    check("server actions: boot ID must belong to the chosen machine", not ServerControlFake.actions)
+    c1.post(actions_url, data={"csrf": token, "action": "boot", "boot_id": "2"}, follow_redirects=False)
+    c1.post(actions_url, data={"csrf": token, "action": "reboot"}, follow_redirects=False)
+    check("server actions: boot choice and reboot use separate provider calls", ServerControlFake.actions == [
+        ("PUT", ServerControlFake.server, {"bootId": 2}), ("POST", ServerControlFake.server + "/reboot", {})])
+    before_install = list(ServerControlFake.actions)
+    r = c1.post(actions_url, data={"csrf": token, "action": "install", "system": "debian12_64",
+                                  "confirm_name": "another.example.com"}, follow_redirects=False)
+    check("server install: other server name cannot confirm a destructive action", r.status_code == 303
+          and ServerControlFake.actions == before_install and "请输入页面显示的服务器名确认重装" in c1.get(server_url).text)
+
+    import base64
+    from app import account as accounts
+    keytype = b"ssh-ed25519"
+    encoded = base64.b64encode(len(keytype).to_bytes(4, "big") + keytype + (32).to_bytes(4, "big") + bytes(32)).decode()
+    test_key = f"ssh-ed25519 {encoded} demo"
+    server_name = ServerControlFake.server.rsplit("/", 1)[1]
+    ovh = ServerControlFake("bob-ak")
+    try:
+        accounts.change_server_boot(ovh, server_name, 1, test_key)
+    except accounts.InvalidRescueMode:
+        pass
+    else:
+        check("server rescue: rejects a key outside rescue mode", False)
+    try:
+        accounts.request_debian_install(ovh, server_name, "debian12_64", "-----BEGIN OPENSSH PRIVATE KEY-----")
+    except accounts.InvalidPublicKey:
+        pass
+    else:
+        check("server install: rejects a private key", False)
+    try:
+        accounts.request_debian_install(ovh, server_name, "debian12-plesk18_64", test_key)
+    except accounts.InvalidInstallTemplate:
+        pass
+    else:
+        check("server install: rejects non-plain Debian versions", False)
+    check("server install or rescue: rejected choices made no provider writes", ServerControlFake.actions == before_install)
+    accounts.change_server_boot(ovh, server_name, 2, test_key)
+    result = accounts.request_debian_install(ovh, server_name, "debian12_64", test_key)
+    clean_key = " ".join(test_key.split()[:2])
+    check("server rescue and install: send only the requested changes and public key", result == 42 and ServerControlFake.actions[-2:] == [
+        ("PUT", ServerControlFake.server, {"bootId": 2, "rescueSshKey": clean_key}),
+        ("POST", ServerControlFake.server + "/reinstall", {"operatingSystem": "debian12_64", "customizations": {"sshKey": clean_key}})])
+    E.make_client = lambda *a, **k: FakeTrack()
+
     r = c2.post(f"/tasks/{BT}/delete", data={})
     check("CSRF: POST without token refused", r.status_code in (400, 403), r.status_code)
     t2 = tok(c2, "/")

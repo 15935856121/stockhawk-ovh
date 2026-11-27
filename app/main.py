@@ -36,6 +36,7 @@ from .proxy import CloudflareProxy
 from .security import SESSION_SECRET, USERNAME_RE, check_password, csrf_ok, dec, enc, hash_password, mask, new_csrf, password_problem
 from .worker import manager
 from . import account as A
+from . import ovh_views as OV
 from . import fx as FX
 from . import labels as LB
 from . import pricing as P
@@ -442,7 +443,8 @@ ACTION_CN = TDict({"login": "登录", "login_fail": "登录失败", "logout": "�
              "keys_delete": "删除 OVH 密钥", "keys_verify": "验证 OVH 密钥", "ck_request": "申请 Consumer Key",
              "notify_save": "修改通知设置", "task_create": "新建任务", "task_update": "修改任务", "task_delete": "删除任务",
              "task_start": "启动任务", "task_stop": "停止任务", "task_clone": "复制任务", "admin_user": "管理员启用/停用用户",
-             "admin_settings": "管理员修改设置", "order_check": "手动检查订单交付"})
+             "admin_settings": "管理员修改设置", "order_check": "手动检查订单交付", "server_boot": "修改服务器启动方式",
+             "server_reboot": "请求重启服务器", "server_install": "请求重装 Debian", "server_action_unknown": "服务器操作结果未知"})
 templates.env.globals["ACTION_CN"] = ACTION_CN
 
 
@@ -1334,7 +1336,7 @@ def order_detail(oid: int, request: Request, user: User = Depends(require_user),
             official = None
     task = db.get(Task, o.task_id) if o.task_id else None
     return render(request, "order_detail.html", user, o=o, spec=spec, official=official, detail=detail, task=task,
-                  OVH_STATUS_CN=A.ORDER_STATUS_CN)
+                  OVH_STATUS_CN=A.ORDER_STATUS_CN, order_endpoint=o.endpoint or (task.endpoint if task else ""))
 
 
 @app.post("/orders/{oid}/check")
@@ -1370,6 +1372,146 @@ async def api_account(request: Request, refresh: int = 0, user: User = Depends(r
             continue
         out.append(A.cache.get(user.id, ep, creds, refresh=bool(refresh) and limiter.check(f"ar:{user.id}:{ep}", 10, 600)))
     return {"endpoints": out, "ttl": A.CACHE_TTL, "orderDays": A.ORDER_DAYS, "orderLimit": A.ORDER_LIMIT}
+
+
+# ---------------------------------------------------------------- OVH account management
+def _ovh_account_client(user: User, endpoint: str):
+    from .worker import load_creds
+    if endpoint not in E.ENDPOINTS:
+        raise HTTPException(404)
+    creds = load_creds(user.id, endpoint)
+    if not creds:
+        raise HTTPException(404)
+    return E.make_client(endpoint, *creds, timeout=(4, 12))
+
+
+@app.get("/ovh", response_class=HTMLResponse)
+async def ovh_account(request: Request, endpoint: str = "", section: str = "overview", message_id: int | None = None,
+                      user: User = Depends(require_user), db: Session = Depends(get_db)):
+    sections = {
+        "overview": ("账户概览", OV.account_overview), "vps": ("VPS 清单", OV.vps_inventory),
+        "billing": ("账单与退款", OV.billing), "messages": ("OVH 邮件", OV.messages),
+    }
+    if section not in sections:
+        raise HTTPException(404)
+    eps, _ = account_ctx(db, user)
+    endpoint = endpoint or next(iter(eps), "")
+    view = {}
+    if endpoint:
+        c = _ovh_account_client(user, endpoint)
+        if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+            raise HTTPException(429, T("请求过于频繁"))
+        if section == "messages" and message_id is not None:
+            view = {"message": await asyncio.to_thread(OV.message, c, message_id)}
+        else:
+            view = await asyncio.to_thread(sections[section][1], c)
+    return render(request, "ovh_account.html", user, endpoints=eps, endpoint=endpoint, section=section,
+                  sections={key: title for key, (title, _) in sections.items()}, **view)
+
+
+@app.get("/ovh/{endpoint}/orders/{order_id}", response_class=HTMLResponse)
+async def ovh_order(endpoint: str, order_id: int, request: Request, user: User = Depends(require_user)):
+    c = _ovh_account_client(user, endpoint)
+    if order_id <= 0:
+        raise HTTPException(404)
+    if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    view = await asyncio.to_thread(OV.order_timeline, c, order_id)
+    if view.get("error") == "unavailable":
+        raise HTTPException(404)
+    return render(request, "ovh_order.html", user, order_id=order_id, **view)
+
+
+# ---------------------------------------------------------------- dedicated servers
+def _server_client(user: User, endpoint: str, name: str):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", name):
+        raise HTTPException(404)
+    return _ovh_account_client(user, endpoint)
+
+
+@app.get("/servers/{endpoint}/{name}/network", response_class=HTMLResponse)
+async def server_network(endpoint: str, name: str, request: Request, period: str = "daily",
+                         user: User = Depends(require_user)):
+    c = _server_client(user, endpoint, name)
+    if period not in OV.PERIODS:
+        raise HTTPException(400, T("请选择有效的流量周期"))
+    if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    try:
+        view = await asyncio.to_thread(OV.server_network, c, name, period)
+    except A.ServerNotFound:
+        raise HTTPException(404) from None
+    except A.Denied:
+        raise HTTPException(403, T("OVH 密钥缺少服务器读取权限")) from None
+    except Exception:
+        raise HTTPException(502, T("暂时无法读取服务器详情")) from None
+    return render(request, "server_network.html", user, endpoint=endpoint, server_name=name, period=period,
+                  periods=OV.PERIODS, **view)
+
+
+@app.get("/servers/{endpoint}/{name}", response_class=HTMLResponse)
+async def server_detail(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
+    c = _server_client(user, endpoint, name)
+    if not limiter.check(f"server_detail:{user.id}", 30, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    try:
+        view = await asyncio.to_thread(A.fetch_server_detail, c, name)
+    except A.ServerNotFound:
+        raise HTTPException(404) from None
+    except A.Denied:
+        raise HTTPException(403, T("OVH 密钥缺少服务器读取权限")) from None
+    except Exception:
+        raise HTTPException(502, T("暂时无法读取服务器详情")) from None
+    return render(request, "server_detail.html", user, endpoint=endpoint, **view)
+
+
+@app.post("/servers/{endpoint}/{name}/actions")
+async def server_action(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
+    form = await form_csrf(request)
+    c = _server_client(user, endpoint, name)
+    action = form.get("action")
+    if action not in ("boot", "reboot", "install"):
+        raise HTTPException(400)
+    target = f"/servers/{endpoint}/{name}"
+    if action == "install" and form.get("confirm_name") != name:
+        flash(request, T("请输入页面显示的服务器名确认重装"), "err")
+        return redirect(target)
+    if not limiter.check(f"server_action:{user.id}:{endpoint}:{name}", 3, 60):
+        flash(request, T("操作过于频繁，请稍后再试"), "err")
+        return redirect(target)
+    try:
+        if action == "boot":
+            boot_id = _f(form, "boot_id", int, None)
+            if boot_id is None:
+                raise A.InvalidBoot()
+            await asyncio.to_thread(A.change_server_boot, c, name, boot_id, form.get("rescue_key") or "")
+            audit(request, user.id, "server_boot", f"{endpoint}/{name} bootId={boot_id}")
+            flash(request, T("已保存下次启动方式"))
+        elif action == "reboot":
+            task_id = await asyncio.to_thread(A.request_server_reboot, c, name)
+            audit(request, user.id, "server_reboot", f"{endpoint}/{name} task={task_id}")
+            flash(request, T("已提交重启请求（OVH 任务 #{0}）", task_id) if task_id else T("已提交重启请求"))
+        else:
+            system = form.get("system") or ""
+            task_id = await asyncio.to_thread(A.request_debian_install, c, name, system, form.get("install_key") or "")
+            audit(request, user.id, "server_install", f"{endpoint}/{name} os={system} task={task_id}")
+            flash(request, T("已提交重装请求（OVH 任务 #{0}）", task_id) if task_id else T("已提交重装请求"))
+    except A.ServerNotFound:
+        raise HTTPException(404) from None
+    except A.InvalidBoot:
+        flash(request, T("请选择这台服务器支持的启动方式"), "err")
+    except A.InvalidPublicKey:
+        flash(request, T("请粘贴一行有效的 OpenSSH 公钥"), "err")
+    except A.InvalidRescueMode:
+        flash(request, T("请先选择救援启动方式，再填写救援公钥"), "err")
+    except A.InvalidInstallTemplate:
+        flash(request, T("请选择这台服务器支持的 Debian 版本"), "err")
+    except A.Denied:
+        flash(request, T("OVH 密钥缺少此操作的权限"), "err")
+    except Exception:
+        audit(request, user.id, "server_action_unknown", f"{endpoint}/{name} {action}")
+        flash(request, T("OVH 未确认操作结果，请核对当前状态和最近任务"), "err")
+    return redirect(target)
 
 
 # ---------------------------------------------------------------- admin

@@ -35,7 +35,7 @@ F.mode, F.calls, F.max_inflight, F.delay = "ok", [], 0, 0.02
 t0 = time.time()
 d = A.fetch_account("ovh-eu", CREDS)
 check(d["nichandle"] == "ab12345-ovh" and not d["denied"] and not d["errors"], f"ok: no errors ({d['ms']} ms, {len(F.calls)} GET calls)")
-check(d["orders"]["total"] == 8 and d["orders"]["shown"] == 8, "ok: 8 orders")
+check(d["orders"]["total"] == 9 and d["orders"]["shown"] == 9, "ok: 9 orders")
 byid = {r["orderId"]: r for r in d["orders"]["rows"]}
 ks = byid[231960777]["summary"]
 check(ks["model"] == "KS-LE-3" and ks["dc"] == "bhs" and ks["cpu"] == "Intel Xeon E-2274G" and ks["period"] == "1 个月"
@@ -53,7 +53,7 @@ s = {x["name"]: x for x in d["servers"]["rows"]}
 r1 = s["ns3141592.ip-203-0-113.eu"]
 check(r1["state"] == "ok" and r1["stateCn"] == "正常" and r1["dcLabel"] == "法国 GRA" and r1["displayName"] == "rise-paris-01", "ok: server state/dc/name")
 check(r1["cpu"] == "Intel Xeon-E 2386G" and r1["cores"] == 6 and r1["threads"] == 12 and r1["ram"] == "32 GB", "ok: cpu/ram")
-check(r1["disks"] == ["2×512 GB NVME"] and r1["bandwidthOut"] == "1 Gbps" and r1["renew"] == "自动续费 · 每 1 个月", f"ok: disks/bw/renew {r1['disks']} {r1['bandwidthOut']}")
+check(r1["disks"] == ["2×512 GB NVME"] and r1["bandwidthOut"] == r1["bandwidthIn"] == "1 Gbps" and r1["renew"] == "自动续费 · 每 1 个月", f"ok: disks/bw/renew {r1['disks']} {r1['bandwidthOut']}")
 check(r1["ip"] == "203.0.113.18" and r1["ips"] == ["2001:db8:403:3c76::/64"] and r1["ipCount"] == 2, f"ok: ips (main not repeated as /32) {r1['ips']}")
 r2 = s["ns5012345.ip-198-51-100.net"]
 check(r2["state"] == "error" and r2["stateCn"] == "故障" and r2["disks"] == ["4×2 TB SATA (raid5)"] and r2["renew"] == "手动续费" and r2["bandwidthOut"] == "250 Mbps", f"ok: second server {r2['disks']}")
@@ -63,7 +63,7 @@ check(F.max_inflight <= A.WORKERS, f"ok: polite concurrency (max {F.max_inflight
 # denied: servers 403, orders still shown
 F.mode, F.calls = "denied", []
 d = A.fetch_account("ovh-eu", CREDS)
-check(d["denied"] == ["servers"] and d["servers"] is None and d["orders"]["total"] == 8, "denied: servers flagged, orders still loaded")
+check(d["denied"] == ["servers"] and d["servers"] is None and d["orders"]["total"] == 9, "denied: servers flagged, orders still loaded")
 check("granted" in d["errors"]["servers"], "denied: message kept")
 
 # invalid key
@@ -87,7 +87,7 @@ async def cache_test():
     while c.get(1, "ovh-eu", CREDS)["loading"]:
         await asyncio.sleep(0.05)
     e = c.get(1, "ovh-eu", CREDS)
-    check(e["data"]["orders"]["total"] == 8 and not e["loading"], f"cache: data after {time.time() - t0:.2f}s")
+    check(e["data"]["orders"]["total"] == 9 and not e["loading"], f"cache: data after {time.time() - t0:.2f}s")
     n = len(F.calls)
     check(not c.get(1, "ovh-eu", CREDS, refresh=True)["loading"], "cache: refresh within gap is ignored")
     c.s[next(k for k in c.s if k[:2] == (1, "ovh-eu"))]["started"] -= A.MIN_REFRESH_GAP + 1

@@ -68,6 +68,7 @@
 <div class="card" id="myservers">
   <div class="row between"><h2>{{ ic("cloud-server") }} {{ _("我的服务器") }}</h2>
   {% if account_eps %}<div class="row"><span class="muted small" id="acctAge"></span><button class="sm" id="acctRefresh" type="button">{{ ic("reload") }} {{ _("刷新") }}</button></div>{% endif %}</div>
+  {% if account_eps %}<div class="row ovh-tools server-search"><label for="serverSearch">{{ _("查找服务器") }}</label><input id="serverSearch" type="search" autocomplete="off" placeholder="{{ _('服务器名、IP、型号或机房') }}"><span id="serverSearchEmpty" class="muted small" role="status" hidden>{{ _("没有符合条件的服务器。") }}</span></div>{% endif %}
   {% if not account_eps %}<div class="empty">{{ ic("key") }}{{ _("还没有可用的 OVH 密钥。") }}<a href="/keys">{{ _("保存并验证密钥") }}</a>{{ _("后，这里会显示账号里已有的独立服务器（状态、配置、IP、到期时间）。") }}</div>
   {% else %}<div id="acct">{% for ep in account_eps %}
   <section class="acct" data-ep="{{ ep }}">
@@ -110,6 +111,6 @@ refresh(); widget(); setInterval(refresh, 5000); setInterval(widget, 10000);
 {% if account_eps %}<script nonce="{{ csp_nonce }}">
 window.ACCT = {appOrders: {}, guide: {{ guide|tojson }}, tz: {{ TZNAME|tojson }}, want: ["servers"]};
 </script>
-<script nonce="{{ csp_nonce }}" src="/static/account.js?v=8"></script>{% endif %}
+<script nonce="{{ csp_nonce }}" src="/static/account.js?v=9"></script>{% endif %}
 <script nonce="{{ csp_nonce }}" src="/static/dcmap.js?v=2"></script>
 {% endblock %}

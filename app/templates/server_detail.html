@@ -1,0 +1,102 @@
+{% extends "base.html" %}{% from "_macros.html" import ic %}
+{% block title %}{{ server.name }}{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <div>
+    <h1 class="wrap">{{ server.displayName or server.name }}</h1>
+    <p>{{ endpoint }} · {{ server.dcLabel or server.datacenter or '–' }}{% if server.datacenter and server.dcLabel %} · {{ server.datacenter|upper }}{% endif %}{% if server.commercialRange %} · {{ server.commercialRange }}{% endif %}</p>
+  </div>
+  <div class="row">
+    <a class="btn primary" href="{{ request.url_for('server_network', endpoint=endpoint, name=server.name) }}">{{ _("网卡与流量") }}</a>
+    <a class="btn" href="/#myservers">{{ _("我的服务器") }}</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="row between"><h2>{{ _("实际配置") }}</h2><span class="tag {{ 'green' if server.state == 'ok' else 'gray' }}">{{ server.stateCn }}</span></div>
+  <div class="grid2">
+    <dl class="srv-kv">
+      <dt>{{ _("服务器名") }}</dt><dd class="mono">{{ server.name }}</dd>
+      <dt>CPU</dt><dd>{{ server.cpu or '–' }}{% if server.cores %} · {{ server.cores }}C{% if server.threads %}/{{ server.threads }}T{% endif %}{% endif %}</dd>
+      <dt>{{ _("内存") }}</dt><dd>{{ server.ram or '–' }}</dd>
+      <dt>{{ _("硬盘") }}</dt><dd>{{ server.disks|join(' + ') or '–' }}</dd>
+      <dt>{{ _("操作系统") }}</dt><dd>{{ server.os or '–' }}</dd>
+      <dt>{{ _("到期") }}</dt><dd>{{ server.expiration or '–' }}{% if server.renew %} · {{ server.renew }}{% endif %}</dd>
+    </dl>
+    <dl class="srv-kv">
+      <dt>{{ _("公网 IP") }}</dt><dd class="mono">{{ server.ip or '–' }}{% for ip in server.ips %}<br>{{ ip }}{% endfor %}</dd>
+      <dt>{{ _("网口速率") }}</dt><dd>{% if server.linkSpeed %}{{ server.linkSpeed }} Mbps{% else %}–{% endif %}</dd>
+      <dt>{{ _("OVH 登记上行") }}</dt><dd>{{ server.bandwidthOut or '–' }}</dd>
+      <dt>{{ _("OVH 登记下行") }}</dt><dd>{{ server.bandwidthIn or '–' }}</dd>
+    </dl>
+  </div>
+</section>
+
+<section class="card">
+  <h2>{{ _("启动与重启") }}</h2>
+  <div class="grid2">
+    {% if boots %}
+    <form method="post" action="{{ request.url_for('server_action', endpoint=endpoint, name=server.name) }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="boot">
+      <label for="boot-id">{{ _("下次启动方式") }}</label>
+      <select id="boot-id" name="boot_id" required>
+        {% for boot in boots %}<option value="{{ boot.id }}"{% if boot.id == server.bootId %} selected{% endif %}>{{ boot.label }}</option>{% endfor %}
+      </select>
+      {% if boots|selectattr('rescue')|list %}
+      <label for="rescue-key">{{ _("救援 SSH 公钥（可选）") }}</label>
+      <textarea id="rescue-key" name="rescue_key" rows="2" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="rescue-key-hint" class="mono" placeholder="ssh-ed25519 …"></textarea>
+      <p id="rescue-key-hint" class="muted small">{{ _("选择救援模式时可填写公钥。留空沿用 OVH 已有设置。") }}</p>
+      {% endif %}
+      <p class="muted small">{{ _("保存后，下次重启时生效。") }}</p>
+      <button>{{ _("保存启动方式") }}</button>
+    </form>
+    {% else %}
+    <p class="muted small">{{ _("暂时无法读取启动选项。") }}</p>
+    {% endif %}
+    <form method="post" action="{{ request.url_for('server_action', endpoint=endpoint, name=server.name) }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="reboot">
+      <p class="muted small">{{ _("OVH 会执行硬重启，运行中的服务会暂时中断。") }}</p>
+      <button class="danger" data-confirm="{{ _("确认硬重启 {0}？运行中的服务会暂时中断。", server.name) }}">{{ _("重启服务器") }}</button>
+    </form>
+  </div>
+</section>
+
+{% if install_templates %}
+<section class="card">
+  <details>
+    <summary><b>{{ _("重装 Debian") }}</b></summary>
+    <p class="muted small">{{ _("重装会清空 OVH 安装磁盘组的数据。请确认备份后再提交。") }}</p>
+    <form method="post" action="{{ request.url_for('server_action', endpoint=endpoint, name=server.name) }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="install">
+      <div class="grid2">
+        <label for="install-system">{{ _("Debian 版本") }}
+          <select id="install-system" name="system" required>
+            {% for system in install_templates %}<option value="{{ system }}"{% if system == 'debian12_64' %} selected{% endif %}>{{ system }}</option>{% endfor %}
+          </select>
+        </label>
+        <label for="install-key">{{ _("登录 SSH 公钥") }}
+          <textarea id="install-key" name="install_key" rows="2" maxlength="4096" required autocomplete="off" spellcheck="false" class="mono" placeholder="ssh-ed25519 …"></textarea>
+        </label>
+      </div>
+      <label for="confirm-name">{{ _("输入服务器名确认重装") }} <code class="wrap">{{ server.name }}</code>
+        <input id="confirm-name" name="confirm_name" maxlength="253" required autocomplete="off" spellcheck="false" class="mono">
+      </label>
+      <button class="danger">{{ _("提交重装") }}</button>
+    </form>
+  </details>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>{{ _("最近的 OVH 任务") }}</h2>
+  {% if tasks %}
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th>{{ _("任务") }}</th><th>{{ _("操作") }}</th><th>{{ _("状态") }}</th><th>{{ _("开始时间") }}</th></tr></thead>
+    <tbody>{% for task in tasks %}<tr><td class="mono">#{{ task.id }}</td><td>{{ task.function or '–' }}</td><td>{{ task.status or '–' }}</td><td>{{ task.started|lt }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted small">{{ _("当前没有可显示的 OVH 任务。") }}</p>{% endif %}
+</section>
+{% endblock %}

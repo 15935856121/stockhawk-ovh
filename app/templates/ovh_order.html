@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% from "_macros.html" import ovh_problem, ovh_time %}
+{% block title %}{{ _("OVH 订单进度") }}{% endblock %}
+{% block content %}
+<div class="pagehead"><div><h1>{{ _("OVH 订单进度") }} <code>#{{ order_id }}</code></h1></div><a class="btn" href="/orders">{{ _("返回订单记录") }}</a></div>
+<section class="card">
+  {% if error %}<p>{{ ovh_problem(error) }}</p>{% else %}
+  <dl class="kv">
+    <dt>{{ _("状态") }}</dt><dd>{{ status or '–' }}</dd>
+    <dt>{{ _("OVH 付款记录") }}</dt><dd>{{ ovh_time(payment_date) }}{% if payment_type %} · {{ payment_type }}{% endif %}</dd>
+  </dl>
+  {% if follow_error %}<p class="muted">{{ ovh_problem(follow_error) }}</p>{% elif events %}
+  <div class="tablewrap"><table class="t"><thead><tr><th>{{ _("时间") }}</th><th>{{ _("事件") }}</th></tr></thead>
+    <tbody>{% for event in events %}<tr><td>{{ ovh_time(event.date) }}</td><td>{% if event.label == 'FRAUD_MANUAL_REVIEW' %}{{ _("需要人工审核") }}{% elif event.label == 'FRAUD_CHECK' %}{{ _("开始风控检查") }}{% else %}{{ event.description or event.label }}{% endif %}{% if event.label %}<div class="mono small muted">{{ event.label }}</div>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>{% else %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

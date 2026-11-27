@@ -7,8 +7,10 @@ WORKERS calls run at the same time (polite to the OVH API rate limits).
 from __future__ import annotations
 
 import asyncio
+import base64
 import datetime as dt
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -46,6 +48,26 @@ PAY_CN = TDict({"creditCard": "信用卡", "bankAccount": "银行账户", "fidel
 
 class Denied(Exception):
     """The consumer key is valid but this call is not in its access rules (HTTP 403)."""
+
+
+class ServerNotFound(Exception):
+    pass
+
+
+class InvalidBoot(Exception):
+    pass
+
+
+class InvalidPublicKey(Exception):
+    pass
+
+
+class InvalidRescueMode(Exception):
+    pass
+
+
+class InvalidInstallTemplate(Exception):
+    pass
 
 
 def _is_denied(e: Exception) -> bool:
@@ -158,7 +180,7 @@ def fetch_server(c, name) -> dict:
     s = _get(c, f"/dedicated/server/{name}") or {}
     si = _soft(c, f"/dedicated/server/{name}/serviceInfos", {}) or {}
     hw = _soft(c, f"/dedicated/server/{name}/specifications/hardware", {}) or {}
-    net = _soft(c, f"/dedicated/server/{name}/specifications/network", {}) or {}
+    bandwidth = fetch_public_bandwidth(c, name)
     ips = _soft(c, f"/dedicated/server/{name}/ips", []) or []
     disks = []
     for g in hw.get("diskGroups") or []:
@@ -169,7 +191,6 @@ def fetch_server(c, name) -> dict:
     cpu = hw.get("processorName") or ""
     cores = hw.get("coresPerProcessor") and (hw.get("coresPerProcessor") * (hw.get("numberOfProcessors") or 1))
     threads = hw.get("threadsPerProcessor") and (hw.get("threadsPerProcessor") * (hw.get("numberOfProcessors") or 1))
-    bw = net.get("bandwidth") or {}
     renew = si.get("renew") or {}
     if renew.get("deleteAtExpiration"):
         renew_cn = T("到期删除")
@@ -185,12 +206,105 @@ def fetch_server(c, name) -> dict:
             "datacenter": s.get("datacenter") or "", "dcLabel": E.dc_label((s.get("datacenter") or "")[:3].lower()) if s.get("datacenter") else "",
             "os": s.get("os") or "", "ip": s.get("ip") or "", "ips": [x for x in ips if x.split("/")[0] != s.get("ip")][:6], "ipCount": max(len(ips), 1 if s.get("ip") else 0),
             "commercialRange": s.get("commercialRange") or "", "rack": s.get("rack") or "", "monitoring": s.get("monitoring"),
-            "linkSpeed": s.get("linkSpeed"), "description": hw.get("description") or "",
+            "linkSpeed": s.get("linkSpeed"), "bootId": s.get("bootId"), "description": hw.get("description") or "",
             "cpu": cpu, "cores": cores, "threads": threads, "ram": _fmt_gb(_size(hw.get("memorySize"))), "disks": disks,
-            "bandwidthOut": _bw(bw.get("OvhToInternet")), "bandwidthIn": _bw(bw.get("InternetToOvh")),
-            "bandwidthType": bw.get("type") or "",
+            **bandwidth,
             "created": si.get("creation"), "expiration": si.get("expiration"), "serviceStatus": si.get("status"),
             "serviceStatusCn": SERVICE_STATUS_CN.get(si.get("status"), si.get("status") or ""), "renew": renew_cn}
+
+
+def _owned_server_path(c, name: str) -> str:
+    if name not in (_get(c, "/dedicated/server") or []):
+        raise ServerNotFound(name)
+    return f"/dedicated/server/{name}"
+
+
+def _debian_templates(result: dict) -> list[str]:
+    return [name for name in result.get("ovh", []) if isinstance(name, str) and re.fullmatch(r"debian\d+_64", name)]
+
+
+def _public_ssh_key(value: str) -> str:
+    if not isinstance(value, str) or len(value) > 4096:
+        raise InvalidPublicKey()
+    key = value.strip()
+    parts = key.split(maxsplit=2)
+    if "\n" in key or "\r" in key or len(parts) < 2 or not re.fullmatch(r"ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)", parts[0]):
+        raise InvalidPublicKey()
+    try:
+        raw = base64.b64decode(parts[1], validate=True)
+    except ValueError:
+        raise InvalidPublicKey() from None
+    algorithm = parts[0].encode("ascii")
+    if len(raw) <= 4 + len(algorithm) or int.from_bytes(raw[:4], "big") != len(algorithm) or raw[4:4 + len(algorithm)] != algorithm:
+        raise InvalidPublicKey()
+    return " ".join(parts[:2])
+
+
+def fetch_server_detail(c, name: str) -> dict:
+    path = _owned_server_path(c, name)
+    server = fetch_server(c, name)
+    boots = []
+    for bid in (_soft(c, path + "/boot", []) or [])[:20]:
+        boot = _soft(c, f"{path}/boot/{bid}")
+        if boot:
+            boots.append({"id": bid, "label": boot.get("description") or boot.get("bootType") or str(bid),
+                          "rescue": boot.get("bootType") == "rescue"})
+    tasks = []
+    for tid in sorted(_soft(c, path + "/task", []) or [], reverse=True)[:5]:
+        task = _soft(c, f"{path}/task/{tid}")
+        if task:
+            started = task.get("startDate")
+            try:
+                started = dt.datetime.fromisoformat(started) if isinstance(started, str) else None
+            except ValueError:
+                started = None
+            tasks.append({"id": tid, "function": task.get("function"), "status": task.get("status"), "started": started})
+    templates = _debian_templates(_soft(c, path + "/install/compatibleTemplates", {}) or {})
+    return {"server": server, "boots": boots, "tasks": tasks, "install_templates": templates}
+
+
+def change_server_boot(c, name: str, boot_id: int, rescue_key: str = "") -> None:
+    path = _owned_server_path(c, name)
+    if boot_id not in (_get(c, path + "/boot") or []):
+        raise InvalidBoot(boot_id)
+    changes = {"bootId": boot_id}
+    if rescue_key:
+        boot = _get(c, f"{path}/boot/{boot_id}") or {}
+        if boot.get("bootType") != "rescue":
+            raise InvalidRescueMode()
+        changes["rescueSshKey"] = _public_ssh_key(rescue_key)
+    try:
+        c.put(path, **changes)
+    except Exception as e:
+        if _is_denied(e):
+            raise Denied() from None
+        raise
+
+
+def request_server_reboot(c, name: str) -> int | None:
+    path = _owned_server_path(c, name)
+    try:
+        result = c.post(path + "/reboot") or {}
+    except Exception as e:
+        if _is_denied(e):
+            raise Denied() from None
+        raise
+    return result.get("taskId")
+
+
+def request_debian_install(c, name: str, system: str, public_key: str) -> int | None:
+    path = _owned_server_path(c, name)
+    templates = _debian_templates(_get(c, path + "/install/compatibleTemplates") or {})
+    if system not in templates:
+        raise InvalidInstallTemplate()
+    ssh_key = _public_ssh_key(public_key)
+    try:
+        result = c.post(path + "/reinstall", operatingSystem=system, customizations={"sshKey": ssh_key}) or {}
+    except Exception as e:
+        if _is_denied(e):
+            raise Denied() from None
+        raise
+    return result.get("taskId")
 
 
 def fetch_servers(c, pool) -> dict:
@@ -234,6 +348,16 @@ def fetch_account(endpoint: str, creds: tuple[str, str, str]) -> dict:
             except Exception as e:
                 log.warning("account %s %s: %s", endpoint, key, e)
                 out["errors"][key] = f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
+    if out["orders"] and out["servers"]:
+        orders_by_server = {}
+        for order in out["orders"]["rows"]:
+            summary = order["summary"]
+            if summary.get("kind") == "server" and summary.get("domain") and summary.get("model"):
+                orders_by_server.setdefault(summary["domain"], order)
+        for server in out["servers"]["rows"]:
+            if order := orders_by_server.get(server["name"]):
+                server["model"] = order["summary"]["model"]
+                server["orderId"] = order["orderId"]
     out["ms"] = int((time.time() - t0) * 1000)
     return out
 

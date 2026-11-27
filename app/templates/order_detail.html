@@ -8,6 +8,7 @@
   <div class="row">
     {% if o.url %}<a class="btn {{ 'primary' if not o.paid_at and o.kind == 'order' }}" href="{{ o.url }}" target="_blank" rel="noopener noreferrer">{{ ic("link") }} {{ _("去 OVH 付款") if not o.paid_at and o.kind == 'order' else _("在 OVH 查看") }}</a>{% endif %}
     {% if o.kind == "order" %}<form method="post" action="/orders/{{ o.id }}/check" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ ic("reload") }} {{ _("立即检查") }}</button></form>{% endif %}
+    {% if o.kind == 'order' and order_endpoint and o.order_id and o.order_id.isdecimal() %}<a class="btn" href="{{ request.url_for('ovh_order', endpoint=order_endpoint, order_id=o.order_id) }}">{{ _("OVH 订单进度") }}</a>{% endif %}
     <a class="btn ghost" href="/orders">{{ _("返回订单记录") }}</a>
   </div>
 </div>
@@ -65,7 +66,11 @@
     <dt>{{ _("内存 / 硬盘") }}</dt><dd>{{ op.memL or "-" }} · {{ op.stoL or "-" }}<br><span class="mono small muted">{{ o.memory or "-" }} / {{ o.storage or "-" }}</span></dd>
     {% set m = order_money(o) %}<dt>{{ _("首期含税") }}</dt><dd>{{ m.text }}{% if m.cny %} <span class="muted">{{ m.cny }}</span>{% endif %}</dd>
     <dt>{{ _("下单方式") }}</dt><dd>{{ PAY_MODE_CN.get(detail.payMode, "-") if detail.payMode else "-" }}</dd>
-    {% if spec %}<dt>{{ _("服务器") }}</dt><dd class="mono">{{ spec.server }}{% if spec.ip %} · {{ spec.ip }}{% endif %} <span class="muted small">{{ _("（{0}）", tr(spec.linkedBy)) }}</span></dd>{% endif %}
+    {% if spec %}<dt>{{ _("服务器") }}</dt><dd class="mono"><a href="{{ request.url_for('server_detail', endpoint=o.endpoint or 'ovh-eu', name=spec.server) }}">{{ spec.server }}</a>{% if spec.ip %} · {{ spec.ip }}{% endif %} <span class="muted small">{{ _("（{0}）", tr(spec.linkedBy)) }}</span></dd>{% endif %}
+    {% if spec and spec.publicBandwidth and (spec.publicBandwidth.bandwidthOut or spec.publicBandwidth.bandwidthIn) %}
+    <dt>{{ _("OVH 登记上行") }}</dt><dd>{{ spec.publicBandwidth.bandwidthOut or '–' }}</dd>
+    <dt>{{ _("OVH 登记下行") }}</dt><dd>{{ spec.publicBandwidth.bandwidthIn or '–' }}</dd>
+    {% endif %}
     {% if o.kind == "pending" %}<dt>{{ _("说明") }}</dt><dd>{{ _("结账请求结果不确定，请到 OVH 控制台核对是否已下单") }}</dd>{% endif %}
   </dl>
 </div>

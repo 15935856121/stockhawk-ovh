@@ -50,15 +50,17 @@
     const left = daysTo(s.expiration);
     const exp = s.expiration ? `${fmtDate(s.expiration)}${left != null && left >= 0 && left <= 15 ? ` <span class="tag amber">${left} ${T('天后')}</span>` : ""}${left != null && left < 0 ? ` <span class="tag red">${T('已过期')}</span>` : ""}` : "-";
     const cpu = s.cpu ? `${esc(s.cpu)}${s.cores ? ` <span class="muted">· ${s.cores}C${s.threads ? "/" + s.threads + "T" : ""}</span>` : ""}` : "-";
-    const bw = s.bandwidthOut ? `${esc(s.bandwidthOut)}${s.bandwidthType ? ` <span class="muted">· ${esc(BWT_CN[s.bandwidthType] || s.bandwidthType)}</span>` : ""}` : (s.linkSpeed ? `${esc(s.linkSpeed)} ${T('Mbps 端口')}` : "-");
+    const bw = s.bandwidthOut || s.bandwidthIn
+      ? `${T('上行')} ${esc(s.bandwidthOut || "–")} · ${T('下行')} ${esc(s.bandwidthIn || "–")}${s.bandwidthType ? ` <span class="muted">· ${esc(BWT_CN[s.bandwidthType] || s.bandwidthType)}</span>` : ""}`
+      : (s.linkSpeed ? `${esc(s.linkSpeed)} ${T('Mbps 端口')}` : "-");
     const ips = [s.ip, ...(s.ips || [])].filter(Boolean);
     const svc = s.serviceStatus && s.serviceStatus !== "ok" ? " " + tag(SVC_TAG[s.serviceStatus], SVC_CN[s.serviceStatus] || s.serviceStatusCn) : "";
     const title = s.displayName && s.displayName !== s.name ? s.displayName : (s.reverse || "");
     return `<div class="srv">
-      <div class="srv-h"><div class="srv-t"><div class="srv-n mono">${esc(s.name)}</div>${title ? `<div class="srv-d">${esc(title)}</div>` : ""}</div>
+      <div class="srv-h"><div class="srv-t"><div class="srv-n mono"><a href="/servers/${encodeURIComponent(ep)}/${encodeURIComponent(s.name)}">${esc(s.name)}</a></div>${title ? `<div class="srv-d">${esc(title)}</div>` : ""}</div>
         <div class="row nowrap">${tag(STATE_TAG[s.state], s.stateCn, s.state === "ok" ? "check-circle" : "warning")}${svc}</div></div>
       <div class="srv-meta">${s.dcLabel ? `<span>${ICON("environment")}${esc(s.dcLabel)} <span class="mono muted">${esc(s.datacenter)}</span></span>` : ""}
-        ${s.commercialRange ? `<span>${ICON("cloud-server")}${esc(s.commercialRange)}</span>` : ""}
+        ${s.model || s.commercialRange ? `<span>${ICON("cloud-server")}${esc(s.model || s.commercialRange)}</span>` : ""}
         ${s.os ? `<span>${ICON("desktop")}<span class="mono">${esc(s.os)}</span></span>` : ""}</div>
       <dl class="srv-kv">
         <dt>CPU</dt><dd>${cpu}</dd>
@@ -71,6 +73,7 @@
         <dt>${T('续费')}</dt><dd>${esc(s.renew || "-")}</dd>
       </dl>
       <div class="srv-f"><span class="muted small">${s.monitoring ? T('OVH 监控已开启') : T('OVH 监控未开启')}${s.rack ? T(' · 机柜 ') + esc(s.rack) : ""}</span>
+        ${s.orderId ? `<a class="small mono" href="/ovh/${encodeURIComponent(ep)}/orders/${encodeURIComponent(s.orderId)}" title="${T('OVH 订单进度')}">#${esc(s.orderId)}</a>` : ""}
         ${MANAGER[ep] ? `<a class="small" href="${MANAGER[ep]}${encodeURIComponent(s.name)}" target="_blank" rel="noopener noreferrer">${ICON("link")} ${T('控制台')}</a>` : ""}</div>
     </div>`;
   }
@@ -94,14 +97,14 @@
     return `${main ? `<div class="oi-main">${main}</div>` : ""}${cfg ? `<div class="oi-cfg small">${cfg}</div>` : ""}${tags ? `<div class="oi-tags">${tags}</div>` : ""}${rawHtml}`;
   }
 
-  function orderRow(o) {
+  function orderRow(ep, o) {
     const task = appOrders[String(o.orderId)];
     const items = summaryCell(o);
     const pay = o.paid ? `<span class="pay ok">${ICON("check-circle")}${T('已付款')}</span><div class="small muted">${esc(PAY_CN[o.payment?.type] || o.payment?.type || "")} ${fmtTime(o.payment?.date)}</div>`
       : (o.status === "cancelled" ? `<span class="muted">-</span>` : `<span class="pay no">${T('未付款')}</span>${o.expiration ? `<div class="small muted">${T('有效期至')} ${fmtTime(o.expiration)}</div>` : ""}`);
     return `<tr id="ovh-order-${esc(o.orderId)}">
       <td class="mono small">${fmtTime(o.date)}</td>
-      <td><code>${esc(o.orderId)}</code>${task ? ` <a class="tag accent" href="/tasks/${task}" title="${T('本站任务 #{0} 下的单', task)}">${T('本站 #')}${task}</a>` : ""}</td>
+      <td><a class="mono" href="/ovh/${encodeURIComponent(ep)}/orders/${encodeURIComponent(o.orderId)}" title="${T('OVH 订单进度')}">${esc(o.orderId)}</a>${task ? ` <a class="tag accent" href="/tasks/${task}" title="${T('本站任务 #{0} 下的单', task)}">${T('本站 #')}${task}</a>` : ""}</td>
       <td class="wrap items">${items || '<span class="muted">-</span>'}</td>
       <td class="num price">${esc(o.amountText || "-")}${o.amountCny ? `<span class="cny">${esc(o.amountCny)}</span>` : ""}</td>
       <td>${tag(ORDER_TAG[o.status], ost(o))}</td>
@@ -132,7 +135,7 @@
     if (!ordEl) { /* page without the orders card */ }
     else if (d.orders) {
       $('[data-slot="ord-count"]', sec).textContent = d.orders.total ? `${T('近 {0} 天共 {1} 单', d.orders.days, d.orders.total)}${d.orders.total > d.orders.shown ? `${T('，显示最近 {0} 单', d.orders.shown)}` : ""}` : "";
-      ordEl.innerHTML = d.orders.rows.length ? `<table class="t acct-t"><thead><tr><th>${T('日期')}</th><th>${T('订单号')}</th><th>${T('内容')}</th><th class="num">${T('金额（含税）')}</th><th>${T('状态')}</th><th>${T('付款')}</th><th></th></tr></thead><tbody>${d.orders.rows.map(orderRow).join("")}</tbody></table>`
+      ordEl.innerHTML = d.orders.rows.length ? `<table class="t acct-t"><thead><tr><th>${T('日期')}</th><th>${T('订单号')}</th><th>${T('内容')}</th><th class="num">${T('金额（含税）')}</th><th>${T('状态')}</th><th>${T('付款')}</th><th></th></tr></thead><tbody>${d.orders.rows.map(o => orderRow(ep, o)).join("")}</tbody></table>`
         : `<div class="empty">${ICON("file-text")}${T('近 {0} 天没有订单', d.orders.days)}</div>`;
       for (const o of d.orders.rows) {   // link 本站记录 rows to the live OVH status
         document.querySelectorAll(`[data-oid="${CSS.escape(String(o.orderId))}"] .acct-st`).forEach(el => {
@@ -154,6 +157,18 @@
     else if (ages.length) { const a = Math.max(...ages); age.textContent = a < 60 ? T('刚刚更新') : `${Math.round(a / 60)} ${T('分钟前更新')}`; }
   }
 
+  function searchServers() {
+    const search = $("#serverSearch");
+    if (!search) return;
+    const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const cards = [...document.querySelectorAll("#myservers .srv:not(.sk-card)")];
+    for (const card of cards) {
+      const content = card.textContent.toLowerCase();
+      card.hidden = !terms.every(term => content.includes(term));
+    }
+    $("#serverSearchEmpty").hidden = !terms.length || !cards.length || cards.some(card => !card.hidden);
+  }
+
   async function load(refresh = false) {
     clearTimeout(timer);
     let res;
@@ -168,11 +183,13 @@
     for (const e of res.endpoints) {
       if (e.data && e.fetchedAt !== lastData[e.endpoint]) { render(e); lastData[e.endpoint] = e.fetchedAt; }
     }
+    searchServers();
     setAge(res.endpoints);
     if (res.endpoints.some(e => e.loading) && ++polls < 120) timer = setTimeout(load, polls < 10 ? 1200 : 2500);
     else polls = 0;
   }
 
   $("#acctRefresh").addEventListener("click", () => { polls = 0; load(true); });
+  $("#serverSearch")?.addEventListener("input", searchServers);
   load();
 })();

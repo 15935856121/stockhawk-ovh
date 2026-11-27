@@ -51,7 +51,8 @@ A self-hosted web panel that **watches OVH dedicated-server stock and orders aut
 - **Shared polling.** Several tasks watching the same plan make only one request to OVH.
 - **Live stock.** Filter by region, catalog or keyword, then snipe in one click.
 - **Notifications.** Telegram or webhook, with per-category switches (stock, order placed, payment, delivery, task reminders) and amounts in CNY. **The notification language can be set separately.**
-- **Delivery tracking.** Read-only tracking of order status after you order. Once a server is delivered, the panel reads its actual hardware and compares it with the advertised specs. **If you got better hardware than advertised, it tells you.**
+- **Delivery tracking.** OVH order status confirms delivery, and the order details identify the server. The panel compares the delivered hardware with the catalog and reports OVH upload and download limits.
+- **Dedicated server controls.** Select a server name to see hardware, bandwidth, boot options, and recent tasks. The page can set the next boot mode with a rescue SSH public key, request a hard reboot, or reinstall a compatible Debian template after confirming the server name. Write actions require the matching OVH `PUT /dedicated/server/{serviceName}`, `POST /dedicated/server/{serviceName}/reboot`, or `POST /dedicated/server/{serviceName}/reinstall` permission.
 - **My servers / account orders.**
   - The dashboard lists your existing servers: state, configuration, IP and expiry.
   - The orders page shows the last 90 days, summarised as "plan · datacenter · CPU / config / term".

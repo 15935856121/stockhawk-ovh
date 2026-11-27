@@ -1,1 +1,19 @@
 {% macro ic(name, cls="") %}<svg class="ic {{ cls }}"><use href="/static/icons.svg#{{ name }}"/></svg>{% endmacro %}
+{% macro ovh_problem(code) -%}
+  {% if code == 'denied' %}{{ _("当前 OVH 密钥缺少此查询权限。") }}
+  {% elif code == 'unavailable' %}{{ _("OVH 暂未提供此项数据。") }}
+  {% else %}{{ _("暂时无法从 OVH 读取，请稍后重试。") }}{% endif %}
+{%- endmacro %}
+
+{% macro ovh_collection_status(section) -%}
+  {% if section.error %}<p class="muted">{{ ovh_problem(section.error) }}</p>
+  {% else %}
+    {% if section.failed %}<p class="muted small">{{ _("有 {0} 条详情未能读取。", section.failed) }}</p>{% endif %}
+    {% if section.rows|length + section.failed < section.total %}<p class="muted small">{{ _("显示 {0} 条，共 {1} 条。", section.rows|length, section.total) }}</p>{% endif %}
+    {% if not section.total %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro ovh_time(value) -%}
+  {% if value %}<time datetime="{{ value }}" data-lt="{{ value }}">{{ value[:16]|replace('T', ' ') }}</time>{% else %}–{% endif %}
+{%- endmacro %}

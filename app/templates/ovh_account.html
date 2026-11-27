@@ -1,0 +1,85 @@
+{% extends "base.html" %}{% from "_macros.html" import ovh_problem, ovh_collection_status, ovh_time %}
+{% block title %}{{ _("OVH 账户") }}{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <div><h1>{{ _("OVH 账户") }}</h1></div>
+  <a class="btn" href="/#myservers">{{ _("我的服务器") }}</a>
+</div>
+{% if not endpoint %}
+<div class="card"><p>{{ _("还没有可用的 OVH 密钥。") }} <a href="/keys">{{ _("保存并验证密钥") }}</a></p></div>
+{% else %}
+<section class="card">
+  <div class="row between ovh-tools">
+    <nav class="row" aria-label="{{ _("OVH 账户") }}">
+      {% for key, title in sections.items() %}<a class="btn sm {{ 'primary' if key == section }}"{% if key == section %} aria-current="page"{% endif %} href="/ovh?endpoint={{ endpoint }}&amp;section={{ key }}">{{ _(title) }}</a>{% endfor %}
+    </nav>
+    <form method="get" action="/ovh" class="row">
+      <input type="hidden" name="section" value="{{ section }}">
+      <label for="ovh-account">{{ _("OVH 区域") }}</label>
+      <select id="ovh-account" name="endpoint">{% for ep in endpoints %}<option value="{{ ep }}"{% if ep == endpoint %} selected{% endif %}>{{ ep }}</option>{% endfor %}</select>
+      <button class="sm">{{ _("查询") }}</button>
+    </form>
+  </div>
+</section>
+
+{% if section == 'overview' %}
+<div class="grid2">
+  <section class="card">
+    <h2>{{ _("账户概览") }}</h2>
+    {% if me_error %}<p class="muted">{{ ovh_problem(me_error) }}</p>{% else %}
+    <dl class="kv">
+      <dt>{{ _("OVH 账号") }}</dt><dd class="mono">{{ profile.nichandle or '–' }}</dd>
+      <dt>{{ _("子公司") }}</dt><dd>{{ profile.ovhSubsidiary or '–' }}</dd>
+      <dt>{{ _("状态") }}</dt><dd>{{ profile.state or '–' }}</dd>
+      <dt>{{ _("身份核验") }}</dt><dd>{{ _("已验证") if profile.kycValidated is true else (_("未验证") if profile.kycValidated is false else '–') }}</dd>
+    </dl>{% endif %}
+  </section>
+  <section class="card">
+    <h2>{{ _("账户余额") }}</h2>
+    {% if debt_error %}<p class="muted">{{ ovh_problem(debt_error) }}</p>{% else %}<dl class="kv">
+      <dt>{{ _("应付金额") }}</dt><dd>{{ due or '–' }}</dd>
+      <dt>{{ _("待处理金额") }}</dt><dd>{{ pending or '–' }}</dd>
+    </dl>{% endif %}
+    {% for item in credit.rows %}<p><span class="muted">{{ item.name or _("余额") }}</span> {{ item.amount or '–' }}</p>{% endfor %}
+    {{ ovh_collection_status(credit) }}
+  </section>
+</div>
+<section class="card"><h2>{{ _("付款方式") }}</h2>
+  {% if methods.rows %}<ul class="ovh-list">{% for method in methods.rows %}<li>{{ method.type or '–' }} <span class="muted">{{ method.status or '–' }}</span>{% if method.default %} <span class="tag">{{ _("默认") }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+  {{ ovh_collection_status(methods) }}
+</section>
+{% elif section == 'vps' %}
+<section class="card"><h2>{{ _("VPS 清单") }}</h2>
+  {% if vps.rows %}<div class="tablewrap"><table class="t"><thead><tr><th>{{ _("服务器名") }}</th><th>{{ _("机房") }}</th><th>{{ _("状态") }}</th><th>{{ _("配置") }}</th><th>IP</th><th>{{ _("到期") }}</th></tr></thead>
+  <tbody>{% for item in vps.rows %}<tr>
+    <td><b class="wrap">{{ item.display or item.name }}</b>{% if item.display and item.display != item.name %}<div class="small muted mono">{{ item.name }}</div>{% endif %}</td>
+    {% if item.error %}<td colspan="5">{{ ovh_problem(item.error) }}</td>{% else %}
+      <td>{{ item.zone or '–' }}</td><td>{{ item.state or '–' }}</td><td>{{ item.model or '–' }}<div class="small muted">{{ (item.cores|string + ' vCPU') if item.cores else '–' }} · {{ item.ram or '–' }} · {{ item.disk or '–' }}</div></td>
+      <td class="mono small">{% for ip in item.ips %}{{ ip }}{% if not loop.last %}<br>{% endif %}{% else %}–{% endfor %}</td>
+      <td>{{ item.expiration[:10] if item.expiration else '–' }}</td>
+    {% endif %}</tr>{% endfor %}</tbody></table></div>{% endif %}
+  {{ ovh_collection_status(vps) }}
+</section>
+{% elif section == 'billing' %}
+{% for title, records in [(_("账单"), bills), (_("退款"), refunds)] %}
+<section class="card"><div class="row between"><h2>{{ title }}</h2><span class="muted small">{{ _("最近 {0} 天", days) }}</span></div>
+  {% if records.rows %}<div class="tablewrap"><table class="t"><thead><tr><th>{{ _("编号") }}</th><th>{{ _("时间") }}</th><th>{{ _("订单") }}</th><th>{{ _("含税金额") }}</th></tr></thead>
+    <tbody>{% for item in records.rows %}<tr><td class="mono">{{ item.id or '–' }}{% if item.original %}<div class="small muted">{{ item.original }}</div>{% endif %}</td><td>{{ ovh_time(item.date) }}</td><td>{% if item.order %}<a href="{{ request.url_for('ovh_order', endpoint=endpoint, order_id=item.order) }}">#{{ item.order }}</a>{% else %}–{% endif %}</td><td>{{ item.total or '–' }}</td></tr>{% endfor %}</tbody>
+  </table></div>{% endif %}
+  {{ ovh_collection_status(records) }}
+</section>{% endfor %}
+{% elif message is defined %}
+<section class="card">
+  <div class="row between"><h2 class="wrap">{{ message.subject or _("OVH 邮件") }}</h2><a class="btn sm" href="/ovh?endpoint={{ endpoint }}&amp;section=messages">{{ _("返回邮件列表") }}</a></div>
+  {% if message.error %}<p>{{ ovh_problem(message.error) }}</p>{% else %}<p class="small muted">{{ ovh_time(message.date) }}</p><div class="ovh-message">{{ message.body }}</div>{% endif %}
+</section>
+{% else %}
+<section class="card"><h2>{{ _("OVH 邮件") }}</h2>
+  {% if messages.rows %}<div class="tablewrap"><table class="t"><thead><tr><th>{{ _("时间") }}</th><th>{{ _("主题") }}</th></tr></thead>
+    <tbody>{% for item in messages.rows %}<tr><td>{{ ovh_time(item.date) }}</td><td class="wrap"><a href="/ovh?endpoint={{ endpoint }}&amp;section=messages&amp;message_id={{ item.id }}">{{ item.subject or _("无主题") }}</a></td></tr>{% endfor %}</tbody>
+  </table></div>{% endif %}
+  {{ ovh_collection_status(messages) }}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -33,7 +33,7 @@ window.addEventListener("storage",function(e){if(e.key===k)apply();});})();
 <link rel="icon" href="/static/brand/favicon.ico" sizes="any">
 <link rel="icon" href="/static/brand/stockhawk-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
-<link rel="stylesheet" href="/static/style.css?v=20">
+<link rel="stylesheet" href="/static/style.css?v=21">
 {% if LANG() == 'en' %}<script type="application/json" id="i18n-data">{{ I18N_JS()|tojson }}</script>{% endif %}
 <script nonce="{{ csp_nonce }}" src="/static/app.js?v=13"></script>
 </head>
@@ -48,6 +48,7 @@ window.addEventListener("storage",function(e){if(e.key===k)apply();});})();
       <a href="/stock" class="{{ 'on' if path.startswith('/stock') }}">{{ ic("radar-chart") }}<span>{{ _("实时库存") }}</span></a>
       <a href="/tasks/new" class="{{ 'on' if path.startswith('/tasks') }}">{{ ic("rocket") }}<span>{{ _("抢购任务") }}</span></a>
       <a href="/orders" class="{{ 'on' if path.startswith('/orders') }}">{{ ic("shopping-cart") }}<span>{{ _("订单记录") }}</span></a>
+      <a href="/ovh" class="{{ 'on' if path.startswith('/ovh') }}">{{ ic("cloud-server") }}<span>{{ _("OVH 账户") }}</span></a>
       <div class="sep"></div>
       <a href="/keys" class="{{ 'on' if path.startswith('/keys') }}">{{ ic("key") }}<span>{{ _("OVH 密钥") }}</span></a>
       <a href="/notify" class="{{ 'on' if path.startswith('/notify') }}">{{ ic("bell") }}<span>{{ _("消息通知") }}</span></a>
