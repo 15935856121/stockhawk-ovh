@@ -2,8 +2,11 @@
 {% block content %}
 <div class="pagehead"><div><h1>{{ _("订单记录") }}</h1>
 <p>{{ _("「账号订单」通过你保存的 OVH 密钥只读获取（近 90 天，缓存 5 分钟）；账号里的服务器在") }}<a href="/#myservers">{{ _("控制台 · 我的服务器") }}</a>{{ _("。下方「本站记录」是本站任务产生的下单与预览。") }}</p></div>
-{% if account_eps %}<div class="row"><span class="muted small" id="acctAge"></span>
-<button class="sm" id="acctRefresh" type="button">{{ ic("reload") }} {{ _("刷新") }}</button></div>{% endif %}
+<div class="row">
+  {% if account_eps %}<span class="muted small" id="acctAge"></span>
+  <a class="btn sm ghost" href="/ovh?section=billing">{{ ic("euro") }} {{ _("账单与退款") }}</a>
+  <button class="sm" id="acctRefresh" type="button">{{ ic("reload") }} {{ _("刷新") }}</button>{% endif %}
+</div>
 </div>
 
 {% if not account_eps %}
@@ -15,10 +18,22 @@
     <div class="acct-notice"></div>
     <div class="card">
       <div class="row between"><h2>{{ ic("file-text") }} {{ _("账号订单") }} <span class="muted small">{{ _("近 90 天") }}</span> {% if account_eps|length > 1 %}<span class="tag gray">{{ ep }}</span>{% endif %}</h2><span class="muted small" data-slot="ord-count"></span></div>
+      {% if loop.first %}
+      <div class="filterbar">
+        <div class="pillbar" id="ordFilterPills">
+          <button type="button" class="pill on" data-ord-filter="all">{{ _("全部") }}</button>
+          <button type="button" class="pill" data-ord-filter="unpaid">{{ _("未付款") }}</button>
+          <button type="button" class="pill" data-ord-filter="active">{{ _("处理 / 交付中") }}</button>
+          <button type="button" class="pill" data-ord-filter="delivered">{{ _("已交付") }}</button>
+        </div>
+        <input id="acctOrderSearch" type="search" autocomplete="off" placeholder="{{ _('搜索订单号、型号、服务器名或金额…') }}">
+      </div>
+      {% endif %}
       <div class="tablewrap" data-slot="orders">
         <table class="t acct-t"><thead><tr><th>{{ _("日期") }}</th><th>{{ _("订单号") }}</th><th>{{ _("内容") }}</th><th class="num">{{ _("金额（含税）") }}</th><th>{{ _("状态") }}</th><th>{{ _("付款") }}</th><th></th></tr></thead>
         <tbody>{% for i in range(4) %}<tr class="sk-row"><td><div class="sk w80"></div></td><td><div class="sk w60"></div></td><td><div class="sk w90"></div></td><td><div class="sk w50 r"></div></td><td><div class="sk w50"></div></td><td><div class="sk w60"></div></td><td><div class="sk w40"></div></td></tr>{% endfor %}</tbody></table>
       </div>
+      {% if loop.first %}<div class="empty" id="acctOrderEmpty" hidden>{{ ic("search") }}{{ _("没有符合筛选条件的账号订单") }}</div>{% endif %}
     </div>
   </section>
   {% endfor %}
@@ -26,8 +41,23 @@
 {% endif %}
 
 <div class="card">
-  <h2>{{ ic("history") }} {{ _("本站记录") }}</h2>
+  <div class="row between">
+    <h2>{{ ic("history") }} {{ _("本站记录") }}</h2>
+    {% if orders %}<span class="muted small">{{ _("共 {0} 条记录", orders|length) }}</span>{% endif %}
+  </div>
   <p class="sub">{{ _("「订单」= 真实结账生成的 OVH 订单；「预览」= DRY-RUN 建购物车读取首期价格（未付款、已删除）；「待确认」= 结账请求异常，需到 OVH 控制台核对。订单号与账号订单一致时会显示其在 OVH 的当前状态。") }}</p>
+  {% if orders %}
+  <div class="filterbar">
+    <div class="pillbar" data-pill-bar="local-orders-tbody">
+      <button type="button" class="pill on" data-pill-target="local-orders-tbody" data-pill-value="all">{{ _("全部") }} <em>{{ orders|length }}</em></button>
+      <button type="button" class="pill" data-pill-target="local-orders-tbody" data-pill-value="order">{{ _("真实订单") }}</button>
+      <button type="button" class="pill" data-pill-target="local-orders-tbody" data-pill-value="preview">{{ _("预览") }}</button>
+      <button type="button" class="pill" data-pill-target="local-orders-tbody" data-pill-value="lottery">{{ _("中奖记录") }}</button>
+    </div>
+    <input type="search" data-search-target="local-orders-tbody" autocomplete="off" placeholder="{{ _('搜索本站订单或预览型号…') }}">
+  </div>
+  {% endif %}
+  {% set orders_tbody_id = 'local-orders-tbody' %}
   {% include "_orders_table.html" %}
 </div>
 {% endblock %}
@@ -36,5 +66,5 @@
 <script nonce="{{ csp_nonce }}">
 window.ACCT = {appOrders: {{ app_orders|tojson }}, guide: {{ guide|tojson }}, tz: {{ TZNAME|tojson }}, want: ["orders"]};
 </script>
-<script nonce="{{ csp_nonce }}" src="/static/account.js?v=9"></script>
+<script nonce="{{ csp_nonce }}" src="/static/account.js?v=10"></script>
 {% endif %}{% endblock %}

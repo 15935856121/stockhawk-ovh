@@ -10,7 +10,7 @@
 {{ stock_table(False, "fxline") }}
 {% endblock %}
 {% block scripts %}
-<script nonce="{{ csp_nonce }}" src="/static/stocktable.js?v=1"></script>
+<script nonce="{{ csp_nonce }}" src="/static/stocktable.js?v=2"></script>
 <script nonce="{{ csp_nonce }}">
 const sb = new StockBrowser({select: false, storageKey: 'ovhsn.stock.v1', subs: {{ SUBSIDIARIES|tojson }}, mine: {{ mine|tojson }}, fxId: 'fxline'});
 sb.loadCatalog(); sb.load();

@@ -3,10 +3,12 @@
 {% block content %}
 {% set act = spec.actual if spec else none %}
 <div class="pagehead">
-  <div><h1>{{ _("订单") if o.kind == "order" else (_("待确认") if o.kind == "pending" else _("预览")) }} {% if o.order_id %}<code>#{{ o.order_id }}</code>{% endif %}</h1>
+  <div><h1>{{ _("订单") if o.kind == "order" else (_("待确认") if o.kind == "pending" else _("预览")) }} {% if o.order_id %}<code>#{{ o.order_id }}</code><button type="button" class="copybtn" data-copy="{{ o.order_id }}" title="{{ _('复制订单号') }}">{{ ic("copy") }}</button>{% else %}<code>#{{ o.id }}</code>{% endif %}</h1>
   {% set op = order_plan(o) %}<p>{{ op.name }}{% if op.cpu %} · {{ op.cpu }}{% endif %}{% if op.known %} <code class="pc">{{ o.plan_code }}</code>{% endif %} {{ _("· {0} · 提交于", DC_LABEL.get(o.dc, o.dc)) }} {{ o.ts|lt }}{% if task %} · <a href="/tasks/{{ task.id }}">{{ _("任务 #") }}{{ task.id }} {{ task.name }}</a>{% endif %}</p></div>
   <div class="row">
     {% if o.url %}<a class="btn {{ 'primary' if not o.paid_at and o.kind == 'order' }}" href="{{ o.url }}" target="_blank" rel="noopener noreferrer">{{ ic("link") }} {{ _("去 OVH 付款") if not o.paid_at and o.kind == 'order' else _("在 OVH 查看") }}</a>{% endif %}
+    {% if spec and spec.server %}<a class="btn" href="{{ request.url_for('server_detail', endpoint=order_endpoint or 'ovh-eu', name=spec.server) }}">{{ ic("cloud-server") }} {{ _("管理服务器") }}</a>
+    <a class="btn" href="{{ request.url_for('server_network', endpoint=order_endpoint or 'ovh-eu', name=spec.server) }}">{{ ic("bar-chart") }} {{ _("流量监控") }}</a>{% endif %}
     {% if o.kind == "order" %}<form method="post" action="/orders/{{ o.id }}/check" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ ic("reload") }} {{ _("立即检查") }}</button></form>{% endif %}
     {% if o.kind == 'order' and order_endpoint and o.order_id and o.order_id.isdecimal() %}<a class="btn" href="{{ request.url_for('ovh_order', endpoint=order_endpoint, order_id=o.order_id) }}">{{ _("OVH 订单进度") }}</a>{% endif %}
     <a class="btn ghost" href="/orders">{{ _("返回订单记录") }}</a>
@@ -33,7 +35,7 @@
       <span>{% if o.delivered_at %}{{ o.delivered_at|lt }}{% elif o.track_state == "timeout" %}{{ _("跟踪超时（14 天），可点「立即检查」") }}{% elif o.paid_at %}{{ _("等待 OVH 交付") }}{% else %}{{ _("付款后开始") }}{% endif %}</span></li>
   </ol>
   <p class="muted small" style="margin:10px 0 0">{{ _("OVH 状态：") }}{% if o.ovh_status %}<span class="tag">{{ OVH_STATUS_CN.get(o.ovh_status, o.ovh_status) }}</span>{% else %}{{ _("尚未查询") }}{% endif %}
-  {% if o.track_state == "tracking" %} {{ _("· 自动跟踪中（前 2 小时每 2 分钟，之后每 10 分钟查询一次，最长 14 天）") }}{% endif %}</p>
+  {% if o.track_state == "tracking" %} {{ _("· 自动跟踪中（前 2 小时每 2 分钟，之后每 10 分钟查询一次，最长 14 天）") }}{% if o.next_check %} · {{ _("下次检查：") }}{{ o.next_check|lt }}{% endif %}{% endif %}</p>
 </div>
 {% endif %}
 
@@ -51,6 +53,12 @@
         <td>{% if act and spec.upgrades|select("search", _("^内存"))|list %}<span class="tag green">{{ ic("arrow-up") }} {{ _("升级") }}</span>{% elif act and spec.downgrades|select("search", _("^内存"))|list %}<span class="tag amber">{{ _("偏少") }}</span>{% elif act %}<span class="tag gray">{{ _("一致") }}</span>{% endif %}</td></tr>
       <tr><td class="muted">{{ _("硬盘") }}</td><td>{{ disks(official) if official else "-" }}{% if official and official.raid %} <span class="muted small">{{ official.raid }}</span>{% endif %}</td><td>{{ disks(act) if act else _("待交付") }}</td>
         <td>{% if act and spec.upgrades|select("search", _("^硬盘"))|list %}<span class="tag green">{{ ic("arrow-up") }} {{ _("升级") }}</span>{% elif act and spec.downgrades|select("search", _("^硬盘"))|list %}<span class="tag amber">{{ _("不同") }}</span>{% elif act %}<span class="tag gray">{{ _("一致") }}</span>{% endif %}</td></tr>
+      {% if spec and spec.publicBandwidth and (spec.publicBandwidth.bandwidthOut or spec.publicBandwidth.bandwidthIn) %}
+      <tr><td class="muted">{{ _("公网带宽") }}</td><td>{{ bw_label(task.bandwidth) if task and task.bandwidth else _("目录默认") }}</td><td>↑ {{ spec.publicBandwidth.bandwidthOut or '–' }} · ↓ {{ spec.publicBandwidth.bandwidthIn or '–' }}</td><td></td></tr>
+      {% endif %}
+      {% if act and (act.datacenter or act.os) %}
+      <tr><td class="muted">{{ _("交付机房 / 系统") }}</td><td>{{ DC_LABEL.get(o.dc, o.dc) or '-' }}</td><td class="mono small">{{ act.datacenter|upper if act.datacenter else '-' }}{% if act.os %} · {{ act.os }}{% endif %}</td><td></td></tr>
+      {% endif %}
       {% if oc.score %}<tr><td class="muted">{{ _("CPU 跑分") }}</td><td>{{ oc.score }}</td><td class="muted small">{{ _("按目录同型号 CPU 跑分比较") }}</td><td></td></tr>{% endif %}
     </tbody></table></div>
   {% if official and official.note %}<p class="muted small" style="margin:10px 0 0">{{ ic("info-circle") }} {{ official.note }}</p>{% endif %}
@@ -62,11 +70,16 @@
   <h2>{{ ic("profile") }} {{ _("订单信息") }}</h2>
   <dl class="kv">
     <dt>{{ _("型号") }}</dt><dd>{{ op.name }}{% if op.cpu %} · {{ op.cpu }}{% endif %} <code class="pc">{{ o.plan_code }}</code></dd>
+    <dt>{{ _("区域 / 子公司") }}</dt><dd>{{ order_endpoint or "-" }}{% if detail.subsidiary %} · {{ detail.subsidiary }}{% endif %}</dd>
     <dt>{{ _("机房") }}</dt><dd>{{ DC_LABEL.get(o.dc, o.dc) or "-" }}</dd>
     <dt>{{ _("内存 / 硬盘") }}</dt><dd>{{ op.memL or "-" }} · {{ op.stoL or "-" }}<br><span class="mono small muted">{{ o.memory or "-" }} / {{ o.storage or "-" }}</span></dd>
-    {% set m = order_money(o) %}<dt>{{ _("首期含税") }}</dt><dd>{{ m.text }}{% if m.cny %} <span class="muted">{{ m.cny }}</span>{% endif %}</dd>
-    <dt>{{ _("下单方式") }}</dt><dd>{{ PAY_MODE_CN.get(detail.payMode, "-") if detail.payMode else "-" }}</dd>
-    {% if spec %}<dt>{{ _("服务器") }}</dt><dd class="mono"><a href="{{ request.url_for('server_detail', endpoint=o.endpoint or 'ovh-eu', name=spec.server) }}">{{ spec.server }}</a>{% if spec.ip %} · {{ spec.ip }}{% endif %} <span class="muted small">{{ _("（{0}）", tr(spec.linkedBy)) }}</span></dd>{% endif %}
+    {% set m = order_money(o) %}<dt>{{ _("首期含税") }}</dt><dd>{{ m.text }}{% if m.cny %} <span class="muted">{{ m.cny }}</span>{% endif %}{% if detail.withoutTax is defined and detail.withoutTax is not none %} <span class="muted small">({{ _("不含税") }} {{ detail.withoutTax }})</span>{% endif %}</dd>
+    <dt>{{ _("下单方式") }}</dt><dd>{{ PAY_MODE_CN.get(detail.payMode, "-") if detail.payMode else "-" }}{% if detail.checkout_ms %} <span class="muted small">· {{ _("结账耗时 {0}ms", detail.checkout_ms) }}</span>{% endif %}</dd>
+    {% if o.notified %}
+    <dt>{{ _("已发送通知") }}</dt>
+    <dd>{% for n in o.notified.split(',') if n %}<span class="tag green">{{ _("付款通知") if n == 'paid' else (_("交付通知") if n == 'delivered' else n) }}</span> {% endfor %}</dd>
+    {% endif %}
+    {% if spec %}<dt>{{ _("服务器") }}</dt><dd class="mono"><a href="{{ request.url_for('server_detail', endpoint=order_endpoint or 'ovh-eu', name=spec.server) }}">{{ spec.server }}</a><button type="button" class="copybtn" data-copy="{{ spec.server }}" title="{{ _('复制') }}">{{ ic("copy") }}</button>{% if spec.ip %} · {{ spec.ip }}<button type="button" class="copybtn" data-copy="{{ spec.ip }}" title="{{ _('复制 IP') }}">{{ ic("copy") }}</button>{% endif %} <span class="muted small">{{ _("（{0}）", tr(spec.linkedBy)) }}</span></dd>{% endif %}
     {% if spec and spec.publicBandwidth and (spec.publicBandwidth.bandwidthOut or spec.publicBandwidth.bandwidthIn) %}
     <dt>{{ _("OVH 登记上行") }}</dt><dd>{{ spec.publicBandwidth.bandwidthOut or '–' }}</dd>
     <dt>{{ _("OVH 登记下行") }}</dt><dd>{{ spec.publicBandwidth.bandwidthIn or '–' }}</dd>

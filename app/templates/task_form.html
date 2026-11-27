@@ -73,7 +73,7 @@
 </form>
 {% endblock %}
 {% block scripts %}
-<script nonce="{{ csp_nonce }}" src="/static/stocktable.js?v=1"></script>
+<script nonce="{{ csp_nonce }}" src="/static/stocktable.js?v=2"></script>
 <script nonce="{{ csp_nonce }}">
 const DCL = {{ DC_LABEL|tojson }};
 const INIT = {plans: {{ plans|tojson }}, extras: {{ (t.extra_addons or "")|tojson }}.split(',').filter(Boolean)};

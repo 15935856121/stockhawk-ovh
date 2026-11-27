@@ -1,84 +1,327 @@
-{% extends "base.html" %}{% from "_macros.html" import ovh_problem, ovh_collection_status, ovh_time %}
+{% extends "base.html" %}{% from "_macros.html" import ic, ovh_problem, ovh_collection_status, ovh_time %}
 {% block title %}{{ _("OVH 账户") }}{% endblock %}
 {% block content %}
 <div class="pagehead">
-  <div><h1>{{ _("OVH 账户") }}</h1></div>
-  <a class="btn" href="/#myservers">{{ _("我的服务器") }}</a>
+  <div>
+    <h1>{{ ic("cloud-server") }} {{ _("OVH 账户") }}{% if endpoint %} <span class="tag gray">{{ endpoint }}</span>{% endif %}</h1>
+    <p>{{ _("实时只读查询当前 OVH 区域的账户资料、余额与代金券、付款方式、VPS、账单 PDF 及官方邮件记录。") }}</p>
+  </div>
+  <div class="row">
+    <a class="btn" href="/#myservers">{{ ic("hdd") }} {{ _("我的独服") }}</a>
+    <a class="btn" href="/orders">{{ ic("shopping-cart") }} {{ _("订单记录") }}</a>
+    <a class="btn ghost" href="/keys">{{ ic("key") }} {{ _("密钥管理") }}</a>
+  </div>
 </div>
+
 {% if not endpoint %}
-<div class="card"><p>{{ _("还没有可用的 OVH 密钥。") }} <a href="/keys">{{ _("保存并验证密钥") }}</a></p></div>
+<div class="card">
+  <div class="empty">
+    {{ ic("key") }}
+    {{ _("还没有可用的 OVH 密钥。") }} <a href="/keys">{{ _("保存并验证密钥") }}</a> {{ _("后，即可查看账户资料、账单、VPS 与邮件。") }}
+  </div>
+</div>
 {% else %}
-<section class="card">
+<section class="card" style="padding:12px 16px">
   <div class="row between ovh-tools">
-    <nav class="row" aria-label="{{ _("OVH 账户") }}">
-      {% for key, title in sections.items() %}<a class="btn sm {{ 'primary' if key == section }}"{% if key == section %} aria-current="page"{% endif %} href="/ovh?endpoint={{ endpoint }}&amp;section={{ key }}">{{ _(title) }}</a>{% endfor %}
+    <nav class="subtabs" aria-label="{{ _('OVH 账户') }}">
+      {% set sec_icons = {'overview': 'user', 'vps': 'cloud-server', 'billing': 'euro', 'messages': 'send'} %}
+      {% for key, title in sections.items() %}
+      <a class="{{ 'on' if key == section }}"{% if key == section %} aria-current="page"{% endif %} href="/ovh?endpoint={{ endpoint }}&amp;section={{ key }}">{{ ic(sec_icons.get(key, 'profile')) }}<span>{{ _(title) }}</span></a>
+      {% endfor %}
     </nav>
     <form method="get" action="/ovh" class="row">
       <input type="hidden" name="section" value="{{ section }}">
-      <label for="ovh-account">{{ _("OVH 区域") }}</label>
-      <select id="ovh-account" name="endpoint">{% for ep in endpoints %}<option value="{{ ep }}"{% if ep == endpoint %} selected{% endif %}>{{ ep }}</option>{% endfor %}</select>
-      <button class="sm">{{ _("查询") }}</button>
+      <label for="ovh-account" class="muted small">{{ ic("global") }} {{ _("OVH 区域") }}</label>
+      <select id="ovh-account" name="endpoint" data-autosubmit="1">{% for ep in endpoints %}<option value="{{ ep }}"{% if ep == endpoint %} selected{% endif %}>{{ ep }}</option>{% endfor %}</select>
+      <noscript><button class="sm ghost">{{ _("切换") }}</button></noscript>
     </form>
   </div>
 </section>
 
 {% if section == 'overview' %}
+<div class="stats">
+  <div class="stat">
+    <div class="k">{{ ic("user") }} {{ _("OVH 账号") }}</div>
+    <div class="v" style="font-size:19px">{{ profile.nichandle or '–' }}</div>
+    <div class="d">{% if profile.ovhSubsidiary %}{{ _("子公司") }} {{ profile.ovhSubsidiary }}{% else %}–{% endif %}{% if profile.currencyCode %} · {{ profile.currencyCode }}{% endif %}</div>
+  </div>
+  <div class="stat">
+    <div class="k">{{ ic("safety-certificate") }} {{ _("账户与实名状态") }}</div>
+    <div class="v" style="font-size:19px">
+      {% if profile.kycValidated is true %}{{ _("已实名核验") }}{% elif profile.kycValidated is false %}{{ _("未完成核验") }}{% else %}{{ profile.stateCn or '–' }}{% endif %}
+    </div>
+    <div class="d">{{ _("资料状态：") }}{{ profile.stateCn or '–' }}{% if profile.legalCn %} · {{ profile.legalCn }}{% endif %}</div>
+  </div>
+  <div class="stat">
+    <div class="k">{{ ic("credit-card") }} {{ _("默认付款方式") }}</div>
+    <div class="v" style="font-size:19px">{% if default_pm %}{{ default_pm.typeCn }}{% else %}{{ _("未设置") }}{% endif %}</div>
+    <div class="d">{% if default_pm %}{{ default_pm.subType or default_pm.label or default_pm.statusCn }}{% else %}{{ _("共 {0} 种支付方式", methods.total or 0) }}{% endif %}</div>
+  </div>
+  <div class="stat">
+    <div class="k">{{ ic("euro") }} {{ _("应付欠款 / 信用余额") }}</div>
+    <div class="v" style="font-size:19px">{% if due_val and due_val > 0 %}{{ due }}{% elif credit.rows %}{{ credit.rows[0].amount }}{% elif prepaid %}{{ prepaid[0].balance }}{% else %}{{ due or '0.00' }}{% endif %}</div>
+    <div class="d">{% if due_val and due_val > 0 %}{{ _("有待结清欠款") }}{% elif credit.total %}{{ _("共 {0} 项信用/代金券余额", credit.total) }}{% else %}{{ _("当前无欠款") }}{% endif %}</div>
+  </div>
+</div>
+
 <div class="grid2">
   <section class="card">
-    <h2>{{ _("账户概览") }}</h2>
-    {% if me_error %}<p class="muted">{{ ovh_problem(me_error) }}</p>{% else %}
+    <h2>{{ ic("profile") }} {{ _("账户资料") }}</h2>
+    {% if me_error %}<div class="empty">{{ ovh_problem(me_error) }}</div>{% else %}
     <dl class="kv">
-      <dt>{{ _("OVH 账号") }}</dt><dd class="mono">{{ profile.nichandle or '–' }}</dd>
-      <dt>{{ _("子公司") }}</dt><dd>{{ profile.ovhSubsidiary or '–' }}</dd>
-      <dt>{{ _("状态") }}</dt><dd>{{ profile.state or '–' }}</dd>
-      <dt>{{ _("身份核验") }}</dt><dd>{{ _("已验证") if profile.kycValidated is true else (_("未验证") if profile.kycValidated is false else '–') }}</dd>
-    </dl>{% endif %}
+      <dt>{{ _("OVH 账号 (NIC)") }}</dt>
+      <dd class="mono">{% if profile.nichandle %}{{ profile.nichandle }}<button type="button" class="copybtn" data-copy="{{ profile.nichandle }}" title="{{ _('复制账号') }}" aria-label="{{ _('复制账号') }}">{{ ic("copy") }}</button>{% else %}–{% endif %}</dd>
+      {% if profile.customerCode %}<dt>{{ _("客户编号") }}</dt><dd class="mono">{{ profile.customerCode }}<button type="button" class="copybtn" data-copy="{{ profile.customerCode }}" title="{{ _('复制') }}">{{ ic("copy") }}</button></dd>{% endif %}
+      {% if profile.fullName %}<dt>{{ _("持有人") }}</dt><dd>{{ profile.fullName }}{% if profile.legalCn %} <span class="tag gray">{{ profile.legalCn }}</span>{% endif %}</dd>{% endif %}
+      {% if profile.organisation %}<dt>{{ _("组织 / 企业") }}</dt><dd>{{ profile.organisation }}{% if profile.vat %} <span class="muted mono small">({{ profile.vat }})</span>{% endif %}</dd>{% endif %}
+      {% if profile.email %}<dt>{{ _("联系邮箱") }}</dt><dd class="mono small">{{ profile.email }}</dd>{% endif %}
+      <dt>{{ _("所属站点 / 币种") }}</dt><dd>{{ profile.ovhSubsidiary or '–' }}{% if profile.currencyCode %} · {{ profile.currencyCode }} ({{ profile.currencySymbol or profile.currencyCode }}){% endif %}</dd>
+      {% if profile.country or profile.city %}<dt>{{ _("国家 / 城市") }}</dt><dd>{{ profile.country }}{% if profile.city %} · {{ profile.city }}{% endif %}</dd>{% endif %}
+      <dt>{{ _("账户状态") }}</dt>
+      <dd>{% if profile.state == 'complete' %}<span class="tag green">{{ ic("check-circle") }} {{ profile.stateCn }}</span>{% elif profile.state %}<span class="tag amber">{{ profile.stateCn }}</span>{% else %}–{% endif %}</dd>
+      <dt>{{ _("身份核验 (KYC)") }}</dt>
+      <dd>{% if profile.kycValidated is true %}<span class="tag green">{{ ic("safety-certificate") }} {{ _("已验证") }}</span>{% elif profile.kycValidated is false %}<span class="tag amber">{{ _("未验证") }}</span>{% else %}–{% endif %}</dd>
+    </dl>
+    {% endif %}
   </section>
+
   <section class="card">
-    <h2>{{ _("账户余额") }}</h2>
-    {% if debt_error %}<p class="muted">{{ ovh_problem(debt_error) }}</p>{% else %}<dl class="kv">
-      <dt>{{ _("应付金额") }}</dt><dd>{{ due or '–' }}</dd>
+    <h2>{{ ic("dollar") }} {{ _("账务与信用余额") }}</h2>
+    {% if debt_error %}<p class="muted">{{ ovh_problem(debt_error) }}</p>{% else %}
+    <dl class="kv">
+      <dt>{{ _("应付金额") }}</dt>
+      <dd>{% if due_val and due_val > 0 %}<span class="tag red">{{ due }}</span>{% else %}{{ due or '–' }}{% endif %}{% if due_cny %} <span class="muted small">{{ due_cny }}</span>{% endif %}</dd>
       <dt>{{ _("待处理金额") }}</dt><dd>{{ pending or '–' }}</dd>
-    </dl>{% endif %}
-    {% for item in credit.rows %}<p><span class="muted">{{ item.name or _("余额") }}</span> {{ item.amount or '–' }}</p>{% endfor %}
-    {{ ovh_collection_status(credit) }}
+      {% if todo %}<dt>{{ _("待结算金额") }}</dt><dd>{{ todo }}</dd>{% endif %}
+      {% if unmatured %}<dt>{{ _("未到期金额") }}</dt><dd>{{ unmatured }}</dd>{% endif %}
+    </dl>
+    {% endif %}
+
+    {% if prepaid %}
+    <h3 style="margin:16px 0 8px">{{ ic("euro") }} {{ _("预付现金账户") }}</h3>
+    <div class="bal-list">
+      {% for p in prepaid %}
+      <div class="bal-row">
+        <div><b class="mono">{{ p.id }}</b>{% if p.updated %}<div class="small muted">{{ _("更新于") }} {{ ovh_time(p.updated) }}</div>{% endif %}</div>
+        <div class="amt">{{ p.balance or '–' }}{% if p.cny %}<span class="cny">{{ p.cny }}</span>{% endif %}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <h3 style="margin:16px 0 8px">{{ ic("crown") }} {{ _("信用与代金券余额") }}</h3>
+    {% if credit.rows %}
+    <div class="bal-list">
+      {% for item in credit.rows %}
+      <div class="bal-row">
+        <div>
+          <b>{{ item.name or _("余额") }}</b>
+          {% if item.type %}<span class="tag gray">{{ item.type }}</span>{% endif %}
+          {% if item.expiringDate %}<div class="small muted">{{ _("即将到期：") }}{{ item.expiringAmount or '' }} ({{ item.expiringDate[:10] }})</div>{% elif item.updated %}<div class="small muted">{{ _("更新于") }} {{ ovh_time(item.updated) }}</div>{% endif %}
+        </div>
+        <div class="amt">{{ item.amount or '–' }}{% if item.cny %}<span class="cny">{{ item.cny }}</span>{% endif %}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {{ ovh_collection_status(credit, "euro") }}
   </section>
 </div>
-<section class="card"><h2>{{ _("付款方式") }}</h2>
-  {% if methods.rows %}<ul class="ovh-list">{% for method in methods.rows %}<li>{{ method.type or '–' }} <span class="muted">{{ method.status or '–' }}</span>{% if method.default %} <span class="tag">{{ _("默认") }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
-  {{ ovh_collection_status(methods) }}
+
+<section class="card">
+  <div class="row between">
+    <h2>{{ ic("credit-card") }} {{ _("付款方式") }}</h2>
+    {% if methods.total %}<span class="muted small">{{ _("共 {0} 种", methods.total) }}</span>{% endif %}
+  </div>
+  {% if methods.rows %}
+  <div class="pm-grid">
+    {% for method in methods.rows %}
+    <div class="pm-card {{ 'is-default' if method.default }}">
+      <div class="pm-head">
+        <div class="pm-title">{{ ic("credit-card") }} <span>{{ method.typeCn or method.type or '–' }}</span>{% if method.subType %} <span class="tag gray">{{ method.subType }}</span>{% endif %}</div>
+        <div class="row" style="gap:4px">
+          {% if method.default %}<span class="tag accent">{{ _("默认") }}</span>{% endif %}
+          <span class="tag {{ 'green' if method.status == 'VALID' else ('red' if method.status in ('EXPIRED', 'ERROR', 'TOO_MANY_FAILURES') else 'gray') }}">{{ method.statusCn or method.status or '–' }}</span>
+        </div>
+      </div>
+      {% if method.label %}<div class="pm-label mono">{{ method.label }}</div>{% endif %}
+      <div class="pm-meta">
+        <span>{% if method.expirationDate %}{{ _("有效期至") }} {{ method.expirationDate[:7] }}{% elif method.creationDate %}{{ _("添加于") }} {{ method.creationDate[:10] }}{% endif %}</span>
+        {% if method.id %}<span class="mono">#{{ method.id }}</span>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {{ ovh_collection_status(methods, "credit-card") }}
 </section>
+
 {% elif section == 'vps' %}
-<section class="card"><h2>{{ _("VPS 清单") }}</h2>
-  {% if vps.rows %}<div class="tablewrap"><table class="t"><thead><tr><th>{{ _("服务器名") }}</th><th>{{ _("机房") }}</th><th>{{ _("状态") }}</th><th>{{ _("配置") }}</th><th>IP</th><th>{{ _("到期") }}</th></tr></thead>
-  <tbody>{% for item in vps.rows %}<tr>
-    <td><b class="wrap">{{ item.display or item.name }}</b>{% if item.display and item.display != item.name %}<div class="small muted mono">{{ item.name }}</div>{% endif %}</td>
-    {% if item.error %}<td colspan="5">{{ ovh_problem(item.error) }}</td>{% else %}
-      <td>{{ item.zone or '–' }}</td><td>{{ item.state or '–' }}</td><td>{{ item.model or '–' }}<div class="small muted">{{ (item.cores|string + ' vCPU') if item.cores else '–' }} · {{ item.ram or '–' }} · {{ item.disk or '–' }}</div></td>
-      <td class="mono small">{% for ip in item.ips %}{{ ip }}{% if not loop.last %}<br>{% endif %}{% else %}–{% endfor %}</td>
-      <td>{{ item.expiration[:10] if item.expiration else '–' }}</td>
-    {% endif %}</tr>{% endfor %}</tbody></table></div>{% endif %}
-  {{ ovh_collection_status(vps) }}
+<section class="card">
+  <div class="row between">
+    <h2>{{ ic("cloud-server") }} {{ _("VPS 清单") }}</h2>
+    {% if vps.total %}<span class="muted small">{{ _("共 {0} 台 VPS", vps.total) }}</span>{% endif %}
+  </div>
+  {% if vps.rows %}
+  <div class="filterbar">
+    <div class="pillbar" data-pill-bar="vps-tbody">
+      <button type="button" class="pill on" data-pill-target="vps-tbody" data-pill-value="all">{{ _("全部") }} <em>{{ vps.rows|length }}</em></button>
+      <button type="button" class="pill" data-pill-target="vps-tbody" data-pill-value="running">{{ _("运行中") }}</button>
+      <button type="button" class="pill" data-pill-target="vps-tbody" data-pill-value="soon">{{ _("即将到期") }}</button>
+      <button type="button" class="pill" data-pill-target="vps-tbody" data-pill-value="alert">{{ _("异常 / 停机") }}</button>
+    </div>
+    <input type="search" data-search-target="vps-tbody" autocomplete="off" placeholder="{{ _('搜索 VPS 名称、IP、机房或配置…') }}">
+  </div>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th>{{ _("服务器名") }}</th><th>{{ _("机房 / 集群") }}</th><th>{{ _("状态") }}</th><th>{{ _("配置") }}</th><th>IP</th><th>{{ _("到期 / 续费") }}</th><th></th></tr></thead>
+    <tbody id="vps-tbody">
+    {% for item in vps.rows %}
+    {% set vkind = ('running' if item.state == 'running' else 'alert') ~ (' soon' if item.daysLeft is not none and item.daysLeft <= 15 else '') %}
+    <tr data-fitem data-fkind="{{ vkind }}">
+      <td class="name">
+        <b class="wrap">{{ item.display or item.name }}</b>
+        <div class="small muted mono">{{ item.name }}<button type="button" class="copybtn" data-copy="{{ item.name }}" title="{{ _('复制名称') }}">{{ ic("copy") }}</button></div>
+      </td>
+      {% if item.error %}<td colspan="6">{{ ovh_problem(item.error) }}</td>{% else %}
+      <td>{{ item.zone or '–' }}{% if item.cluster and item.cluster != item.zone %}<div class="small muted mono">{{ item.cluster }}</div>{% endif %}</td>
+      <td>
+        <span class="tag {{ 'green' if item.state == 'running' else ('red' if item.state in ('stopped', 'rescued', 'maintenance') else 'amber') }}">{{ item.stateCn or item.state or '–' }}</span>
+        {% if item.serviceStatus and item.serviceStatus != 'ok' %}<div style="margin-top:4px"><span class="tag amber">{{ item.serviceStatusCn }}</span></div>{% endif %}
+        {% if item.netboot and item.netboot != 'local' %}<div style="margin-top:4px"><span class="tag violet">{{ item.netboot }}</span></div>{% endif %}
+      </td>
+      <td>
+        <b>{{ item.model or '–' }}</b>{% if item.version %} <span class="muted small">v{{ item.version }}</span>{% endif %}
+        <div class="small muted">{{ (item.cores|string + ' vCPU') if item.cores else '–' }} · {{ item.ram or '–' }} · {{ item.disk or '–' }}</div>
+      </td>
+      <td class="mono small">
+        <div class="ip-list">
+          {% for ip in item.ips %}
+          <span class="ip-item">{{ ip }}<button type="button" class="copybtn" data-copy="{{ ip }}" title="{{ _('复制 IP') }}">{{ ic("copy") }}</button></span>
+          {% else %}–{% endfor %}
+        </div>
+      </td>
+      <td class="small">
+        <div>{{ item.expiration[:10] if item.expiration else '–' }}
+          {% if item.daysLeft is not none and item.daysLeft >= 0 and item.daysLeft <= 15 %}<span class="tag amber">{{ item.daysLeft }} {{ _("天后") }}</span>{% elif item.daysLeft is not none and item.daysLeft < 0 %}<span class="tag red">{{ _("已过期") }}</span>{% endif %}
+        </div>
+        {% if item.renew %}<div class="muted">{{ item.renew }}</div>{% endif %}
+      </td>
+      <td class="actions">
+        {% if VPS_MANAGER_URLS.get(endpoint) %}<a class="btn sm ghost" href="{{ VPS_MANAGER_URLS[endpoint] }}{{ item.name|urlencode }}" target="_blank" rel="noopener noreferrer">{{ ic("link") }} {{ _("控制台") }}</a>{% endif %}
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="empty" data-filter-empty="vps-tbody" hidden>{{ ic("search") }}{{ _("没有匹配的 VPS") }}</div>
+  </div>
+  {% endif %}
+  {{ ovh_collection_status(vps, "cloud-server") }}
 </section>
+
 {% elif section == 'billing' %}
-{% for title, records in [(_("账单"), bills), (_("退款"), refunds)] %}
-<section class="card"><div class="row between"><h2>{{ title }}</h2><span class="muted small">{{ _("最近 {0} 天", days) }}</span></div>
-  {% if records.rows %}<div class="tablewrap"><table class="t"><thead><tr><th>{{ _("编号") }}</th><th>{{ _("时间") }}</th><th>{{ _("订单") }}</th><th>{{ _("含税金额") }}</th></tr></thead>
-    <tbody>{% for item in records.rows %}<tr><td class="mono">{{ item.id or '–' }}{% if item.original %}<div class="small muted">{{ item.original }}</div>{% endif %}</td><td>{{ ovh_time(item.date) }}</td><td>{% if item.order %}<a href="{{ request.url_for('ovh_order', endpoint=endpoint, order_id=item.order) }}">#{{ item.order }}</a>{% else %}–{% endif %}</td><td>{{ item.total or '–' }}</td></tr>{% endfor %}</tbody>
-  </table></div>{% endif %}
-  {{ ovh_collection_status(records) }}
-</section>{% endfor %}
+<div class="stats">
+  <div class="stat"><div class="k">{{ ic("file-text") }} {{ _("近 {0} 天账单", days) }}</div><div class="v">{{ bills.total or 0 }}</div><div class="d">{{ _("显示最新 {0} 张", bills.rows|length) }}</div></div>
+  <div class="stat"><div class="k">{{ ic("euro") }} {{ _("当前列表账单合计") }}</div><div class="v" style="font-size:20px">{{ bills.sumText or '–' }}</div><div class="d">{{ bills.sumCny or _("含税总额") }}</div></div>
+  <div class="stat"><div class="k">{{ ic("swap") }} {{ _("近 {0} 天退款单", days) }}</div><div class="v">{{ refunds.total or 0 }}</div><div class="d">{{ refunds.sumText or _("原路或余额退回") }}</div></div>
+  <div class="stat"><div class="k">{{ ic("shopping-cart") }} {{ _("账号订单明细") }}</div><div class="v" style="font-size:18px"><a href="/orders">{{ _("去订单页查看") }} →</a></div><div class="d">{{ _("支持查看审核时间线") }}</div></div>
+</div>
+
+{% for sec_id, title, icon_name, records in [('bills', _("账单"), 'file-text', bills), ('refunds', _("退款"), 'swap', refunds)] %}
+<section class="card">
+  <div class="row between">
+    <h2>{{ ic(icon_name) }} {{ title }}</h2>
+    <div class="row">
+      {% if records.rows %}<input type="search" data-search-target="{{ sec_id }}-tbody" autocomplete="off" placeholder="{{ _('搜索单号或订单号…') }}" style="width:210px;height:28px;margin:0;font-size:12.5px">{% endif %}
+      <span class="muted small">{{ _("最近 {0} 天", days) }}</span>
+    </div>
+  </div>
+  {% if records.rows %}
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th>{{ _("单据编号") }}</th><th>{{ _("时间") }}</th><th>{{ _("关联订单") }}</th><th class="num">{{ _("不含税") }}</th><th class="num">{{ _("税额") }}</th><th class="num">{{ _("含税金额") }}</th><th></th></tr></thead>
+    <tbody id="{{ sec_id }}-tbody">
+      {% for item in records.rows %}
+      <tr data-fitem>
+        <td class="mono">
+          <b>{{ item.id or '–' }}</b>{% if item.id %}<button type="button" class="copybtn" data-copy="{{ item.id }}" title="{{ _('复制编号') }}">{{ ic("copy") }}</button>{% endif %}
+          {% if item.original %}<div class="small muted">{{ _("原账单") }} {{ item.original }}</div>{% endif %}
+        </td>
+        <td class="mono small">{{ ovh_time(item.date) }}</td>
+        <td>{% if item.order %}<a class="mono" href="{{ request.url_for('ovh_order', endpoint=endpoint, order_id=item.order) }}">#{{ item.order }}</a>{% else %}<span class="muted">–</span>{% endif %}</td>
+        <td class="num muted">{{ item.exTax or '–' }}</td>
+        <td class="num muted">{{ item.tax or '–' }}</td>
+        <td class="num price">{{ item.total or '–' }}{% if item.cny %}<span class="cny">{{ item.cny }}</span>{% endif %}</td>
+        <td class="actions">
+          <div class="row">
+            {% if item.pdfUrl %}<a class="btn sm ghost" href="{{ item.pdfUrl }}" target="_blank" rel="noopener noreferrer">{{ ic("export") }} PDF</a>{% elif item.url %}<a class="btn sm ghost" href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ ic("link") }} {{ _("查看") }}</a>{% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="empty" data-filter-empty="{{ sec_id }}-tbody" hidden>{{ ic("search") }}{{ _("没有匹配的单据") }}</div>
+  </div>
+  {% endif %}
+  {{ ovh_collection_status(records, icon_name) }}
+</section>
+{% endfor %}
+
 {% elif message is defined %}
 <section class="card">
-  <div class="row between"><h2 class="wrap">{{ message.subject or _("OVH 邮件") }}</h2><a class="btn sm" href="/ovh?endpoint={{ endpoint }}&amp;section=messages">{{ _("返回邮件列表") }}</a></div>
-  {% if message.error %}<p>{{ ovh_problem(message.error) }}</p>{% else %}<p class="small muted">{{ ovh_time(message.date) }}</p><div class="ovh-message">{{ message.body }}</div>{% endif %}
+  <div class="row between">
+    <div>
+      <h2 class="wrap" style="margin-bottom:4px">
+        {% set mtag = {'order': 'cyan', 'billing': 'green', 'security': 'amber', 'support': 'violet', 'server': 'accent'}.get(message.kind, 'gray') %}
+        <span class="tag {{ mtag }}">{{ message.kindCn }}</span>
+        {{ message.subject or _("OVH 邮件") }}
+      </h2>
+      <p class="small muted" style="margin:0">{{ ovh_time(message.date) }}{% if message.id %} · <span class="mono">#{{ message.id }}</span>{% endif %}</p>
+    </div>
+    <div class="row">
+      {% if message.body %}<button type="button" class="sm" data-copy="{{ message.body }}">{{ ic("copy") }} {{ _("复制正文") }}</button>{% endif %}
+      <a class="btn sm" href="/ovh?endpoint={{ endpoint }}&amp;section=messages">{{ ic("arrow-left") }} {{ _("返回邮件列表") }}</a>
+    </div>
+  </div>
+  {% if message.error %}<div class="empty">{{ ovh_problem(message.error) }}</div>{% else %}<div class="ovh-message">{{ message.body or _("（邮件正文为空）") }}</div>{% endif %}
 </section>
+
 {% else %}
-<section class="card"><h2>{{ _("OVH 邮件") }}</h2>
-  {% if messages.rows %}<div class="tablewrap"><table class="t"><thead><tr><th>{{ _("时间") }}</th><th>{{ _("主题") }}</th></tr></thead>
-    <tbody>{% for item in messages.rows %}<tr><td>{{ ovh_time(item.date) }}</td><td class="wrap"><a href="/ovh?endpoint={{ endpoint }}&amp;section=messages&amp;message_id={{ item.id }}">{{ item.subject or _("无主题") }}</a></td></tr>{% endfor %}</tbody>
-  </table></div>{% endif %}
-  {{ ovh_collection_status(messages) }}
+<section class="card">
+  <div class="row between">
+    <h2>{{ ic("send") }} {{ _("OVH 邮件") }}</h2>
+    {% if messages.total %}<span class="muted small">{{ _("共 {0} 封历史通知，显示最新 {1} 封", messages.total, messages.rows|length) }}</span>{% endif %}
+  </div>
+  {% if messages.rows %}
+  <div class="filterbar">
+    <div class="pillbar" data-pill-bar="mail-tbody">
+      <button type="button" class="pill on" data-pill-target="mail-tbody" data-pill-value="all">{{ _("全部") }}</button>
+      <button type="button" class="pill" data-pill-target="mail-tbody" data-pill-value="order">{{ _("订单") }}</button>
+      <button type="button" class="pill" data-pill-target="mail-tbody" data-pill-value="billing">{{ _("账单") }}</button>
+      <button type="button" class="pill" data-pill-target="mail-tbody" data-pill-value="server">{{ _("服务器") }}</button>
+      <button type="button" class="pill" data-pill-target="mail-tbody" data-pill-value="security">{{ _("安全 / 审核") }}</button>
+    </div>
+    <input type="search" data-search-target="mail-tbody" autocomplete="off" placeholder="{{ _('搜索邮件主题…') }}">
+  </div>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th>{{ _("时间") }}</th><th>{{ _("分类") }}</th><th>{{ _("主题") }}</th><th class="num">#</th></tr></thead>
+    <tbody id="mail-tbody">
+      {% for item in messages.rows %}
+      {% set mtag = {'order': 'cyan', 'billing': 'green', 'security': 'amber', 'support': 'violet', 'server': 'accent'}.get(item.kind, 'gray') %}
+      <tr data-fitem data-fkind="{{ item.kind }}">
+        <td class="mono small">{{ ovh_time(item.date) }}</td>
+        <td><span class="tag {{ mtag }}">{{ item.kindCn }}</span></td>
+        <td class="wrap"><a href="/ovh?endpoint={{ endpoint }}&amp;section=messages&amp;message_id={{ item.id }}"><b>{{ item.subject or _("无主题") }}</b></a></td>
+        <td class="num mono small muted">{{ item.id }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="empty" data-filter-empty="mail-tbody" hidden>{{ ic("search") }}{{ _("没有匹配的邮件") }}</div>
+  </div>
+  {% endif %}
+  {{ ovh_collection_status(messages, "send") }}
 </section>
 {% endif %}
 {% endif %}

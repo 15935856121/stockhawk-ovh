@@ -33,9 +33,9 @@ window.addEventListener("storage",function(e){if(e.key===k)apply();});})();
 <link rel="icon" href="/static/brand/favicon.ico" sizes="any">
 <link rel="icon" href="/static/brand/stockhawk-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
-<link rel="stylesheet" href="/static/style.css?v=21">
-{% if LANG() == 'en' %}<script type="application/json" id="i18n-data">{{ I18N_JS()|tojson }}</script>{% endif %}
-<script nonce="{{ csp_nonce }}" src="/static/app.js?v=13"></script>
+<link rel="stylesheet" href="/static/style.css?v=24">
+{% if LANG() == 'en' %}<script nonce="{{ csp_nonce }}" type="application/json" id="i18n-data">{{ I18N_JS()|tojson }}</script>{% endif %}
+<script nonce="{{ csp_nonce }}" src="/static/app.js?v=14"></script>
 </head>
 <body>
 {% if user %}
@@ -44,16 +44,16 @@ window.addEventListener("storage",function(e){if(e.key===k)apply();});})();
   <aside class="side">
     <a class="logo" href="/"><img class="mark brandmark" src="/static/brand/stockhawk-icon.svg" alt="" width="28" height="28"><span>StockHawk <em>for OVH</em><small>{{ _("独服抢购控制台") }}</small></span></a>
     <nav class="nav">
-      <a href="/" class="{{ 'on' if path == '/' }}">{{ ic("dashboard") }}<span>{{ _("控制台") }}</span></a>
-      <a href="/stock" class="{{ 'on' if path.startswith('/stock') }}">{{ ic("radar-chart") }}<span>{{ _("实时库存") }}</span></a>
-      <a href="/tasks/new" class="{{ 'on' if path.startswith('/tasks') }}">{{ ic("rocket") }}<span>{{ _("抢购任务") }}</span></a>
-      <a href="/orders" class="{{ 'on' if path.startswith('/orders') }}">{{ ic("shopping-cart") }}<span>{{ _("订单记录") }}</span></a>
-      <a href="/ovh" class="{{ 'on' if path.startswith('/ovh') }}">{{ ic("cloud-server") }}<span>{{ _("OVH 账户") }}</span></a>
+      <a href="/" class="{{ 'on' if path == '/' or path.startswith('/servers') }}" title="{{ _('控制台') }}">{{ ic("dashboard") }}<span>{{ _("控制台") }}</span></a>
+      <a href="/stock" class="{{ 'on' if path.startswith('/stock') }}" title="{{ _('实时库存') }}">{{ ic("radar-chart") }}<span>{{ _("实时库存") }}</span></a>
+      <a href="/tasks/new" class="{{ 'on' if path.startswith('/tasks') }}" title="{{ _('抢购任务') }}">{{ ic("rocket") }}<span>{{ _("抢购任务") }}</span></a>
+      <a href="/orders" class="{{ 'on' if path.startswith('/orders') or '/orders/' in path }}" title="{{ _('订单记录') }}">{{ ic("shopping-cart") }}<span>{{ _("订单记录") }}</span></a>
+      <a href="/ovh" class="{{ 'on' if path.startswith('/ovh') and '/orders/' not in path }}" title="{{ _('OVH 账户') }}">{{ ic("cloud-server") }}<span>{{ _("OVH 账户") }}</span></a>
       <div class="sep"></div>
-      <a href="/keys" class="{{ 'on' if path.startswith('/keys') }}">{{ ic("key") }}<span>{{ _("OVH 密钥") }}</span></a>
-      <a href="/notify" class="{{ 'on' if path.startswith('/notify') }}">{{ ic("bell") }}<span>{{ _("消息通知") }}</span></a>
-      <a href="/account" class="{{ 'on' if path.startswith('/account') }}">{{ ic("safety-certificate") }}<span>{{ _("账号与安全") }}</span></a>
-      {% if user.is_admin %}<a href="/admin" class="{{ 'on' if path.startswith('/admin') }}">{{ ic("dashboard") }}<span>{{ _("系统状态") }}</span></a>{% endif %}
+      <a href="/keys" class="{{ 'on' if path.startswith('/keys') }}" title="{{ _('OVH 密钥') }}">{{ ic("key") }}<span>{{ _("OVH 密钥") }}</span></a>
+      <a href="/notify" class="{{ 'on' if path.startswith('/notify') }}" title="{{ _('消息通知') }}">{{ ic("bell") }}<span>{{ _("消息通知") }}</span></a>
+      <a href="/account" class="{{ 'on' if path.startswith('/account') }}" title="{{ _('账号与安全') }}">{{ ic("safety-certificate") }}<span>{{ _("账号与安全") }}</span></a>
+      {% if user.is_admin %}<a href="/admin" class="{{ 'on' if path.startswith('/admin') }}" title="{{ _('系统状态') }}">{{ ic("cluster") }}<span>{{ _("系统状态") }}</span></a>{% endif %}
     </nav>
     <div class="bottom">
       <div class="prefs">{{ theme_switch() }}{{ lang_switch() }}</div>

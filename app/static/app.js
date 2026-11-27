@@ -203,3 +203,77 @@ document.addEventListener("submit", e => {
 
 /* ---- CNY formatting shared by every price display: "≈ ¥1,029.38" ---- */
 const yuan = v => "≈ ¥" + Number(v).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
+/* ---- Copy-to-clipboard & form auto-helpers (CSP-safe event delegation) ---- */
+document.addEventListener("click", async e => {
+  const cp = e.target.closest("[data-copy]");
+  if (cp) {
+    e.preventDefault();
+    const text = cp.dataset.copy || "";
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); } catch (__) {}
+      ta.remove();
+    }
+    cp.classList.add("copied");
+    const prev = cp.dataset.origTitle || cp.getAttribute("title") || "";
+    cp.dataset.origTitle = prev;
+    cp.setAttribute("title", T('已复制'));
+    clearTimeout(cp._cpTimer);
+    cp._cpTimer = setTimeout(() => {
+      cp.classList.remove("copied");
+      if (prev) cp.setAttribute("title", prev); else cp.removeAttribute("title");
+    }, 1400);
+    return;
+  }
+  const fill = e.target.closest("[data-fill-target]");
+  if (fill) {
+    e.preventDefault();
+    const input = document.getElementById(fill.dataset.fillTarget);
+    if (input) { input.value = fill.dataset.fillValue || ""; input.focus(); input.dispatchEvent(new Event("input", {bubbles: true})); }
+    return;
+  }
+  const pill = e.target.closest("[data-pill-target]");
+  if (pill) {
+    const bar = pill.closest("[data-pill-bar]");
+    if (bar) bar.querySelectorAll("[data-pill-target]").forEach(b => b.classList.toggle("on", b === pill));
+    applyTableFilter(pill.dataset.pillTarget);
+  }
+});
+
+document.addEventListener("change", e => {
+  const auto = e.target.closest("select[data-autosubmit]");
+  if (auto && auto.form) auto.form.submit();
+});
+
+function applyTableFilter(targetId) {
+  const root = document.getElementById(targetId);
+  if (!root) return;
+  const searchEl = document.querySelector(`[data-search-target="${targetId}"]`);
+  const barEl = document.querySelector(`[data-pill-bar="${targetId}"]`);
+  const activePill = barEl ? barEl.querySelector("[data-pill-target].on") : null;
+  const kind = activePill ? (activePill.dataset.pillValue || "all") : "all";
+  const terms = searchEl ? searchEl.value.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const items = [...root.querySelectorAll("[data-fitem]")];
+  let shown = 0;
+  for (const item of items) {
+    const itemKinds = (item.dataset.fkind || "").split(/\s+/);
+    const matchKind = kind === "all" || itemKinds.includes(kind);
+    const matchText = !terms.length || terms.every(t => item.textContent.toLowerCase().includes(t));
+    const vis = matchKind && matchText;
+    item.hidden = !vis;
+    if (vis) shown++;
+  }
+  const emptyEl = document.querySelector(`[data-filter-empty="${targetId}"]`);
+  if (emptyEl) emptyEl.hidden = !items.length || shown > 0;
+}
+
+document.addEventListener("input", e => {
+  const s = e.target.closest("[data-search-target]");
+  if (s) applyTableFilter(s.dataset.searchTarget);
+});

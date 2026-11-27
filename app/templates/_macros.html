@@ -1,16 +1,20 @@
 {% macro ic(name, cls="") %}<svg class="ic {{ cls }}"><use href="/static/icons.svg#{{ name }}"/></svg>{% endmacro %}
 {% macro ovh_problem(code) -%}
-  {% if code == 'denied' %}{{ _("当前 OVH 密钥缺少此查询权限。") }}
-  {% elif code == 'unavailable' %}{{ _("OVH 暂未提供此项数据。") }}
-  {% else %}{{ _("暂时无法从 OVH 读取，请稍后重试。") }}{% endif %}
+  {% if code == 'denied' %}<span class="inline-prob">{{ ic("key") }} {{ _("当前 OVH 密钥缺少此查询权限。") }} <a href="/keys">{{ _("去重新授权") }}</a></span>
+  {% elif code == 'unavailable' %}<span class="inline-prob">{{ ic("info-circle") }} {{ _("OVH 暂未提供此项数据。") }}</span>
+  {% else %}<span class="inline-prob">{{ ic("warning") }} {{ _("暂时无法从 OVH 读取，请稍后重试。") }}</span>{% endif %}
 {%- endmacro %}
 
-{% macro ovh_collection_status(section) -%}
-  {% if section.error %}<p class="muted">{{ ovh_problem(section.error) }}</p>
+{% macro ovh_collection_status(section, icon="unordered-list") -%}
+  {% if section.error %}<div class="empty">{{ ovh_problem(section.error) }}</div>
   {% else %}
-    {% if section.failed %}<p class="muted small">{{ _("有 {0} 条详情未能读取。", section.failed) }}</p>{% endif %}
-    {% if section.rows|length + section.failed < section.total %}<p class="muted small">{{ _("显示 {0} 条，共 {1} 条。", section.rows|length, section.total) }}</p>{% endif %}
-    {% if not section.total %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}
+    {% if not section.total %}<div class="empty">{{ ic(icon) }}{{ _("暂无记录") }}</div>{% endif %}
+    {% if section.failed or section.rows|length + section.failed < section.total %}
+    <div class="row between count">
+      {% if section.rows|length + section.failed < section.total %}<span>{{ _("显示 {0} 条，共 {1} 条。", section.rows|length, section.total) }}</span>{% else %}<span></span>{% endif %}
+      {% if section.failed %}<span>{{ _("有 {0} 条详情未能读取。", section.failed) }}</span>{% endif %}
+    </div>
+    {% endif %}
   {% endif %}
 {%- endmacro %}
 

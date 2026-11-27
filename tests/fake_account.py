@@ -135,7 +135,85 @@ class FakeAccountOVH:
         if m == "invalid":
             raise oe.InvalidCredential("This credential is not valid", response=_Resp(403))
         if path == "/me":
-            return {"nichandle": "ab12345-ovh", "currency": {"code": "EUR"}}
+            return {"nichandle": "ab12345-ovh", "firstname": "Alex", "name": "Martin", "email": "ops@example.org",
+                    "organisation": "Example Cloud Ltd", "vat": "IE1234567FA", "country": "IE", "city": "Dublin",
+                    "customerCode": "4821-9034-12", "ovhSubsidiary": "IE", "ovhCompany": "ovh",
+                    "legalform": "corporation", "state": "complete", "kycValidated": True,
+                    "currency": {"code": "EUR", "symbol": "€"}}
+        if path == "/me/debtAccount":
+            return {"dueAmount": {"value": 0.0, "text": "0.00 €", "currencyCode": "EUR"},
+                    "pendingAmount": {"value": 0.0, "text": "0.00 €", "currencyCode": "EUR"},
+                    "todoAmount": {"value": 0.0, "text": "0.00 €", "currencyCode": "EUR"},
+                    "unmaturedAmount": {"value": 0.0, "text": "0.00 €", "currencyCode": "EUR"}}
+        if path == "/me/payment/method":
+            return [] if m == "empty" else [701, 702]
+        if path == "/me/payment/method/701":
+            return {"paymentMethodId": 701, "paymentType": "creditCard", "paymentSubType": "VISA",
+                    "label": "4970 •••• •••• 4218", "status": "VALID", "default": True,
+                    "expirationDate": _day(620), "creationDate": _day(-400)}
+        if path == "/me/payment/method/702":
+            return {"paymentMethodId": 702, "paymentType": "paypal", "paymentSubType": "",
+                    "label": "billing@example.org", "status": "VALID", "default": False,
+                    "creationDate": _day(-180)}
+        if path == "/me/credit/balance":
+            return [] if m == "empty" else ["VOUCHER-EU"]
+        if path == "/me/credit/balance/VOUCHER-EU":
+            return {"balanceName": "VOUCHER-EU", "type": "VOUCHER",
+                    "amount": {"value": 35.0, "text": "35.00 €", "currencyCode": "EUR"},
+                    "lastUpdate": _iso(5),
+                    "expiringSummary": [{"amount": {"value": 35.0, "text": "35.00 €"}, "expirationDate": _day(45)}]}
+        if path == "/me/ovhAccount":
+            return [] if m == "empty" else ["ovh-eu-main"]
+        if path == "/me/ovhAccount/ovh-eu-main":
+            return {"ovhAccountId": "ovh-eu-main",
+                    "balance": {"value": 120.50, "text": "120.50 €", "currencyCode": "EUR"},
+                    "lastUpdate": _iso(3), "canBeCredited": True}
+        if path == "/me/bill":
+            return [] if m == "empty" else ["IE902104", "IE894011"]
+        if path == "/me/bill/IE902104":
+            return {"billId": "IE902104", "orderId": 231890455, "date": _iso(2),
+                    "priceWithoutTax": {"value": 113.98, "text": "113.98 €", "currencyCode": "EUR"},
+                    "tax": {"value": 26.22, "text": "26.22 €", "currencyCode": "EUR"},
+                    "priceWithTax": {"value": 140.20, "text": "140.20 €", "currencyCode": "EUR"},
+                    "pdfUrl": "https://www.ovh.com/cgi-bin/order/facture.pdf?reference=IE902104",
+                    "url": "https://www.ovh.com/cgi-bin/order/facture.cgi?reference=IE902104"}
+        if path == "/me/bill/IE894011":
+            return {"billId": "IE894011", "orderId": 231702334, "date": _iso(19),
+                    "priceWithoutTax": {"value": 78.53, "text": "78.53 €", "currencyCode": "EUR"},
+                    "tax": {"value": 18.06, "text": "18.06 €", "currencyCode": "EUR"},
+                    "priceWithTax": {"value": 96.59, "text": "96.59 €", "currencyCode": "EUR"},
+                    "pdfUrl": "https://www.ovh.com/cgi-bin/order/facture.pdf?reference=IE894011"}
+        if path == "/me/refund":
+            return []
+        if path == "/me/notification/email/history":
+            return [] if m == "empty" else [501, 502, 503]
+        if path == "/me/notification/email/history/501":
+            return {"id": 501, "date": _iso(2, 12), "subject": "[OVHcloud] Dedicated server ns3141592.ip-203-0-113.eu delivered",
+                    "body": "Hello,\n\nYour dedicated server ns3141592.ip-203-0-113.eu (RISE-1) in Gravelines (GRA3) is now ready.\nIPv4: 203.0.113.18\n"}
+        if path == "/me/notification/email/history/502":
+            return {"id": 502, "date": _iso(2, 11), "subject": "[OVHcloud] Invoice IE902104 available for order #231890455",
+                    "body": "Your invoice IE902104 (140.20 EUR incl. VAT) is available in your OVHcloud Control Panel."}
+        if path == "/me/notification/email/history/503":
+            return {"id": 503, "date": _iso(6, 9), "subject": "[OVHcloud] Order #231874012 awaiting payment / fraud review",
+                    "body": "Order #231874012 is awaiting payment confirmation."}
+        if p[0] == "vps":
+            if m == "empty":
+                return []
+            if len(p) == 1:
+                return ["vps-98a1c2d3.vps.ovh.net"]
+            if p[1] == "vps-98a1c2d3.vps.ovh.net":
+                vrest = "/".join(p[2:])
+                if vrest == "":
+                    return {"name": "vps-98a1c2d3.vps.ovh.net", "displayName": "edge-relay-fra", "state": "running",
+                            "zone": "eu-central-fra", "cluster": "cluster-fra-02", "netbootMode": "local",
+                            "model": {"name": "vps-le-4-8-160", "offer": "VPS Value", "version": "2025v1",
+                                      "vcore": 4, "memory": 8192, "disk": 160}}
+                if vrest == "serviceInfos":
+                    return {"creation": _day(-60), "expiration": _day(12), "status": "ok",
+                            "renew": {"automatic": True, "period": 1, "deleteAtExpiration": False}}
+                if vrest == "ips":
+                    return ["198.51.100.210", "2001:db8:403:99::1"]
+            self._404(path)
         if p[0] == "dedicated":
             if m == "denied":
                 raise oe.NotGrantedCall("This call has not been granted", response=_Resp(403))
@@ -145,8 +223,44 @@ class FakeAccountOVH:
                 return list(SERVERS)
             s = SERVERS.get(p[2]) or self._404(path)
             rest = "/".join(p[3:])
-            return {"": s["info"], "serviceInfos": s["si"], "specifications/hardware": s["hw"],
-                    "specifications/network": s["net"], "ips": s["ips"]}.get(rest) or self._404(path)
+            if rest == "boot":
+                return [1, 2]
+            if rest == "boot/1":
+                return {"bootType": "harddisk", "description": "Boot from local NVMe / SATA disk", "kernel": "hd"}
+            if rest == "boot/2":
+                return {"bootType": "rescue", "description": "OVH rescue-customer (Debian 12 x86_64)", "kernel": "rescue64-pro"}
+            if rest == "install/compatibleTemplates":
+                return {"ovh": ["debian12_64", "debian13_64"]}
+            if rest == "task":
+                return [801, 800]
+            if rest == "task/801":
+                return {"function": "hardReboot", "status": "done", "comment": "Reboot completed cleanly",
+                        "startDate": _iso(1, 8), "doneDate": _iso(1, 8)}
+            if rest == "task/800":
+                return {"function": "reinstallServer", "status": "done", "comment": "Debian 12 (Bookworm) installed",
+                        "startDate": _iso(2, 12), "doneDate": _iso(2, 13)}
+            if rest == "networkInterfaceController":
+                return ["00:25:90:ab:cd:01", "00:25:90:ab:cd:02"]
+            if rest == "networkInterfaceController/00:25:90:ab:cd:01":
+                return {"linkType": "public", "virtualNetworkInterface": "vni-pub-gra3"}
+            if rest == "networkInterfaceController/00:25:90:ab:cd:02":
+                return {"linkType": "private", "virtualNetworkInterface": "vni-vrack-01"}
+            if rest == "networkInterfaceController/00:25:90:ab:cd:01/mrtg":
+                import math
+                now_ts = int(dt.datetime.now(dt.timezone.utc).timestamp())
+                is_up = str(kw.get("type", "")).endswith("upload")
+                pts = []
+                for idx in range(36):
+                    t_pt = now_ts - (35 - idx) * 2400
+                    wave = math.sin(idx * 0.35 + (0.8 if is_up else 0.0)) * 0.4 + 0.6
+                    spike = 2.1 if idx in (14, 27) else 1.0
+                    base_bps = 185_000_000 if is_up else 420_000_000
+                    pts.append({"timestamp": t_pt, "value": {"unit": "bps", "value": round(base_bps * wave * spike)}})
+                return pts
+            return {"": {**s["info"], "bootId": 1, "serverId": 314159, "region": "eu-west-gra", "supportLevel": "pro"},
+                    "serviceInfos": s["si"], "specifications/hardware": {**s["hw"], "bootMode": "uefi", "processorArchitecture": "x86_64"},
+                    "specifications/network": {**s["net"], "routing": {"ipv4": {"gateway": "203.0.113.254"}}},
+                    "ips": s["ips"]}.get(rest) or self._404(path)
         if p[:2] == ["me", "order"]:
             if len(p) == 2:
                 assert "date.from" in kw
@@ -172,6 +286,15 @@ class FakeAccountOVH:
                 if not o["pay"]:
                     self._404(path)
                 return {"paymentType": o["pay"][0], "paymentDate": _iso(o["pay"][1], 11)}
+            if rest == "followUp":
+                st = o["status"]
+                return [
+                    {"step": "AVAILABLE", "status": "DONE", "history": [{"date": _iso(o["days"], 10), "label": "ORDER_ACCEPTED", "description": "Order created"}]},
+                    {"step": "VALIDATED", "status": "DONE" if o["pay"] else "DOING", "history": [
+                        {"date": _iso(o["days"], 11), "label": "PAYMENT_CONFIRMED" if o["pay"] else "FRAUD_MANUAL_REVIEW", "description": "Validated"}]},
+                    {"step": "DELIVERING", "status": "DONE" if st == "delivered" else ("DOING" if st == "delivering" else "TODO"), "history": []},
+                    {"step": "DELIVERED", "status": "DONE" if st == "delivered" else "TODO", "history": []},
+                ]
         self._404(path)
 
     def _404(self, path):

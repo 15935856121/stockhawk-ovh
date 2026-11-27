@@ -43,7 +43,23 @@ SERVICE_STATUS_CN = TDict({"ok": "正常", "expired": "已过期", "inCreation":
 PAY_CN = TDict({"creditCard": "信用卡", "bankAccount": "银行账户", "fidelityAccount": "积分", "ovhAccount": "OVH 余额",
                 "credit": "余额", "voucher": "代金券", "mandate": "授权扣款", "debtAccount": "欠款账户", "deposit": "预付款",
                 "refund": "退款", "prepaidAccount": "预付账户", "multiple": "多种方式", "cheque": "支票", "transfer": "银行转账",
-                "bankTransfer": "银行转账", "alipay": "支付宝", "wechatpay": "微信支付"})
+                "bankTransfer": "银行转账", "alipay": "支付宝", "wechatpay": "微信支付", "paypal": "PayPal",
+                "sepaDirectDebit": "SEPA 扣款"})
+
+BANDWIDTH_TYPE_CN = TDict({"included": "套餐内含", "standard": "标准", "improved": "增强", "premium": "高级",
+                           "platinum": "白金", "ultimate": "至尊"})
+SUPPORT_CN = TDict({"pro": "标准支持", "fastpath": "快速支持", "business": "商业支持", "enterprise": "企业支持"})
+BOOT_TYPE_CN = TDict({"harddisk": "本地硬盘", "rescue": "救援系统", "network": "网络引导", "ipxeCustomerScript": "iPXE 脚本",
+                      "internal": "内置引导"})
+SERVER_TASK_STATUS_CN = TDict({"done": "已完成", "doing": "执行中", "init": "初始化", "todo": "排队中",
+                               "customerError": "客户侧错误", "ovhError": "OVH 异常", "cancelled": "已取消"})
+SERVER_TASK_FN_CN = TDict({"hardReboot": "硬重启", "reinstallServer": "重装系统", "resetipmi": "重置 IPMI",
+                           "testPing": "连通性检测", "testHttp": "HTTP 检测", "changeNetboot": "切换引导方式"})
+MANAGER_URLS = {
+    "ovh-eu": "https://www.ovh.com/manager/#/dedicated/server/",
+    "ovh-ca": "https://ca.ovh.com/manager/#/dedicated/server/",
+    "ovh-us": "https://us.ovhcloud.com/manager/#/dedicated/server/",
+}
 
 
 class Denied(Exception):
@@ -129,12 +145,54 @@ def _bw(v):
     return f"{val:g} {unit}"
 
 
+def _extract_network_specs(network: dict) -> dict:
+    bandwidth = network.get("bandwidth") or {}
+    vrack = network.get("vrack") or {}
+    traffic = network.get("traffic") or {}
+    routing = network.get("routing") or {}
+    btype = bandwidth.get("type") or ""
+    return {
+        "bandwidthOut": _bw(bandwidth.get("OvhToInternet")),
+        "bandwidthIn": _bw(bandwidth.get("InternetToOvh")),
+        "bandwidthType": btype,
+        "bandwidthTypeCn": BANDWIDTH_TYPE_CN.get(btype, btype),
+        "vrackBw": _bw(vrack.get("bandwidth")),
+        "vrackType": vrack.get("type") or "",
+        "gateway": ((routing.get("ipv4") or {}).get("gateway") or ""),
+        "ipv6": ((routing.get("ipv6") or {}).get("ip") or ""),
+        "trafficOutQuota": _fmt_gb(_size(traffic.get("outputQuotaSize"))),
+        "trafficOutUsed": _fmt_gb(_size(traffic.get("outputQuotaUsed"))),
+        "trafficInQuota": _fmt_gb(_size(traffic.get("inputQuotaSize"))),
+        "trafficInUsed": _fmt_gb(_size(traffic.get("inputQuotaUsed"))),
+        "isThrottled": bool(traffic.get("isThrottled")) if traffic.get("isThrottled") is not None else False,
+    }
+
+
 def fetch_public_bandwidth(c, name: str) -> dict:
     network = _soft(c, f"/dedicated/server/{name}/specifications/network", {}) or {}
-    bandwidth = network.get("bandwidth") or {}
-    return {"bandwidthOut": _bw(bandwidth.get("OvhToInternet")),
-            "bandwidthIn": _bw(bandwidth.get("InternetToOvh")),
-            "bandwidthType": bandwidth.get("type") or ""}
+    specs = _extract_network_specs(network)
+    return {"bandwidthOut": specs["bandwidthOut"], "bandwidthIn": specs["bandwidthIn"], "bandwidthType": specs["bandwidthType"]}
+
+
+def format_renew(si: dict) -> str:
+    renew = (si or {}).get("renew") or {}
+    if renew.get("deleteAtExpiration"):
+        return T("到期删除")
+    if renew.get("automatic"):
+        return T("自动续费") + (T(" · 每 {0} 个月", renew["period"]) if renew.get("period") else "")
+    if renew.get("manualPayment") or si:
+        return T("手动续费")
+    return ""
+
+
+def days_until(date_str: str | None) -> int | None:
+    if not date_str:
+        return None
+    try:
+        target = dt.date.fromisoformat(str(date_str)[:10])
+        return (target - dt.datetime.now(dt.timezone.utc).date()).days
+    except ValueError:
+        return None
 
 
 # ---------------------------------------------------------------- orders
@@ -180,7 +238,8 @@ def fetch_server(c, name) -> dict:
     s = _get(c, f"/dedicated/server/{name}") or {}
     si = _soft(c, f"/dedicated/server/{name}/serviceInfos", {}) or {}
     hw = _soft(c, f"/dedicated/server/{name}/specifications/hardware", {}) or {}
-    bandwidth = fetch_public_bandwidth(c, name)
+    network = _soft(c, f"/dedicated/server/{name}/specifications/network", {}) or {}
+    net_specs = _extract_network_specs(network)
     ips = _soft(c, f"/dedicated/server/{name}/ips", []) or []
     disks = []
     for g in hw.get("diskGroups") or []:
@@ -191,25 +250,27 @@ def fetch_server(c, name) -> dict:
     cpu = hw.get("processorName") or ""
     cores = hw.get("coresPerProcessor") and (hw.get("coresPerProcessor") * (hw.get("numberOfProcessors") or 1))
     threads = hw.get("threadsPerProcessor") and (hw.get("threadsPerProcessor") * (hw.get("numberOfProcessors") or 1))
-    renew = si.get("renew") or {}
-    if renew.get("deleteAtExpiration"):
-        renew_cn = T("到期删除")
-    elif renew.get("automatic"):
-        renew_cn = T("自动续费") + (T(" · 每 {0} 个月", renew['period']) if renew.get("period") else "")
-    elif renew.get("manualPayment") or si:
-        renew_cn = T("手动续费")
-    else:
-        renew_cn = ""
+    renew_cn = format_renew(si)
     iam = s.get("iam") or {}
+    sup = s.get("supportLevel") or ""
+    exp = si.get("expiration")
     return {"name": s.get("name") or name, "displayName": iam.get("displayName") or s.get("displayName") or "",
             "reverse": s.get("reverse") or "", "state": s.get("state"), "stateCn": SERVER_STATE_CN.get(s.get("state"), s.get("state") or T("未知")),
             "datacenter": s.get("datacenter") or "", "dcLabel": E.dc_label((s.get("datacenter") or "")[:3].lower()) if s.get("datacenter") else "",
-            "os": s.get("os") or "", "ip": s.get("ip") or "", "ips": [x for x in ips if x.split("/")[0] != s.get("ip")][:6], "ipCount": max(len(ips), 1 if s.get("ip") else 0),
+            "region": s.get("region") or "", "serverId": s.get("serverId"),
+            "os": s.get("os") or "", "ip": s.get("ip") or "", "ips": [x for x in ips if x.split("/")[0] != s.get("ip")][:8], "ipCount": max(len(ips), 1 if s.get("ip") else 0),
             "commercialRange": s.get("commercialRange") or "", "rack": s.get("rack") or "", "monitoring": s.get("monitoring"),
+            "noIntervention": s.get("noIntervention"), "professionalUse": s.get("professionalUse"),
+            "supportLevel": sup, "supportCn": SUPPORT_CN.get(sup, sup),
+            "rescueMail": s.get("rescueMail") or "", "rootDevice": s.get("rootDevice") or "", "powerState": s.get("powerState") or "",
             "linkSpeed": s.get("linkSpeed"), "bootId": s.get("bootId"), "description": hw.get("description") or "",
+            "arch": hw.get("processorArchitecture") or "", "motherboard": hw.get("motherboard") or "",
+            "bootMode": hw.get("bootMode") or "", "formFactor": hw.get("formFactor") or "",
             "cpu": cpu, "cores": cores, "threads": threads, "ram": _fmt_gb(_size(hw.get("memorySize"))), "disks": disks,
-            **bandwidth,
-            "created": si.get("creation"), "expiration": si.get("expiration"), "serviceStatus": si.get("status"),
+            **net_specs,
+            "created": si.get("creation"), "expiration": exp, "daysLeft": days_until(exp),
+            "engagedUpTo": si.get("engagedUpTo") or "", "contactAdmin": si.get("contactAdmin") or "",
+            "serviceStatus": si.get("status"),
             "serviceStatusCn": SERVICE_STATUS_CN.get(si.get("status"), si.get("status") or ""), "renew": renew_cn}
 
 
@@ -240,27 +301,44 @@ def _public_ssh_key(value: str) -> str:
     return " ".join(parts[:2])
 
 
+def _parse_iso_dt(val) -> dt.datetime | None:
+    if not isinstance(val, str) or not val:
+        return None
+    try:
+        return dt.datetime.fromisoformat(val)
+    except ValueError:
+        return None
+
+
 def fetch_server_detail(c, name: str) -> dict:
     path = _owned_server_path(c, name)
     server = fetch_server(c, name)
     boots = []
+    current_boot = None
     for bid in (_soft(c, path + "/boot", []) or [])[:20]:
         boot = _soft(c, f"{path}/boot/{bid}")
         if boot:
-            boots.append({"id": bid, "label": boot.get("description") or boot.get("bootType") or str(bid),
-                          "rescue": boot.get("bootType") == "rescue"})
+            btype = boot.get("bootType") or ""
+            item = {"id": bid, "label": boot.get("description") or btype or str(bid),
+                    "bootType": btype, "bootTypeCn": BOOT_TYPE_CN.get(btype, btype),
+                    "kernel": boot.get("kernel") or "", "rescue": btype == "rescue"}
+            boots.append(item)
+            if bid == server.get("bootId"):
+                current_boot = item
     tasks = []
-    for tid in sorted(_soft(c, path + "/task", []) or [], reverse=True)[:5]:
+    for tid in sorted(_soft(c, path + "/task", []) or [], reverse=True)[:10]:
         task = _soft(c, f"{path}/task/{tid}")
         if task:
-            started = task.get("startDate")
-            try:
-                started = dt.datetime.fromisoformat(started) if isinstance(started, str) else None
-            except ValueError:
-                started = None
-            tasks.append({"id": tid, "function": task.get("function"), "status": task.get("status"), "started": started})
+            fn = task.get("function") or ""
+            st = task.get("status") or ""
+            tasks.append({"id": tid, "function": fn, "functionCn": SERVER_TASK_FN_CN.get(fn, fn),
+                          "status": st, "statusCn": SERVER_TASK_STATUS_CN.get(st, st),
+                          "comment": task.get("comment") or "",
+                          "started": _parse_iso_dt(task.get("startDate")),
+                          "done": _parse_iso_dt(task.get("doneDate")),
+                          "updated": _parse_iso_dt(task.get("lastUpdate"))})
     templates = _debian_templates(_soft(c, path + "/install/compatibleTemplates", {}) or {})
-    return {"server": server, "boots": boots, "tasks": tasks, "install_templates": templates}
+    return {"server": server, "boots": boots, "current_boot": current_boot, "tasks": tasks, "install_templates": templates}
 
 
 def change_server_boot(c, name: str, boot_id: int, rescue_key: str = "") -> None:

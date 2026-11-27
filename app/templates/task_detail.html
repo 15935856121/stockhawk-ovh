@@ -18,13 +18,22 @@
 </div>
 {% if t.notify_only and not TG_OK %}<div class="warn" role="alert" style="margin-bottom:14px">{{ ic("warning") }} <span>{{ TG_WHY }}{{ _("。「仅提醒」任务只通过 Telegram 提醒你，配置好之前不能启动。") }} <a href="/notify">{{ _("去配置通知") }}</a></span></div>{% endif %}
 <div class="stats">
-  <div class="stat"><div class="k">{{ _("区域") }}</div><div class="v" style="font-size:18px">{{ t.endpoint }}</div><div class="d">{{ _("子公司") }} {{ t.subsidiary }}</div></div>
-  <div class="stat"><div class="k">{{ _("机房优先级") }}</div><div class="v" style="font-size:18px">{% set dcsets = plans|map(attribute='dcL')|unique|list %}{{ _("按型号分别设置") if dcsets|length > 1 else (t.datacenters.replace(',', ' → ') if t.datacenters else _("任意")) }}</div><div class="d">{{ _("允许非基础配置") if t.any_config else _("仅基础配置（未指定时）") }}</div></div>
-  {% set pm = t.pay_mode %}<div class="stat"><div class="k">{{ _("下单方式") }}</div><div class="v" style="font-size:18px">{{ PAY_MODE_CN[pm] }}</div><div class="d">{{ (_("只发 Telegram 提醒 · 冷却 {0} 分钟", t.alert_cooldown or 0)) if pm == "notify" else (_("不会结账") if pm == "dry" else (_("立即扣款") if pm == "pay" else _("需到 OVH 手动付款"))) }}{{ _(" · 快速通道") if t.prebuild and pm in ("order", "pay") }}</div></div>
-  <div class="stat"><div class="k">{{ _("下单进度") }}</div><div class="v">{{ t.orders_done }}/{{ t.max_orders }}</div><div class="d">{{ _("每单 {0} 台 · 上限 {1} · 间隔 {2}s", t.quantity, t.price_cap if t.price_cap is not none else _("不限"), t.poll_interval) }}</div></div>
+  <div class="stat"><div class="k">{{ ic("global") }} {{ _("区域") }}</div><div class="v" style="font-size:18px">{{ t.endpoint }}</div><div class="d">{{ _("子公司") }} {{ t.subsidiary }}</div></div>
+  <div class="stat"><div class="k">{{ ic("environment") }} {{ _("机房优先级") }}</div><div class="v" style="font-size:18px">{% set dcsets = plans|map(attribute='dcL')|unique|list %}{{ _("按型号分别设置") if dcsets|length > 1 else (t.datacenters.replace(',', ' → ') if t.datacenters else _("任意")) }}</div><div class="d">{{ _("允许非基础配置") if t.any_config else _("仅基础配置（未指定时）") }}</div></div>
+  {% set pm = t.pay_mode %}<div class="stat"><div class="k">{{ ic("credit-card") }} {{ _("下单方式") }}</div><div class="v" style="font-size:18px">{{ PAY_MODE_CN[pm] }}</div><div class="d">{{ (_("只发 Telegram 提醒 · 冷却 {0} 分钟", t.alert_cooldown or 0)) if pm == "notify" else (_("不会结账") if pm == "dry" else (_("立即扣款") if pm == "pay" else _("需到 OVH 手动付款"))) }}{{ _(" · 快速通道") if t.prebuild and pm in ("order", "pay") }}</div></div>
+  <div class="stat"><div class="k">{{ ic("shopping-cart") }} {{ _("下单进度") }}</div><div class="v">{{ t.orders_done }}/{{ t.max_orders }}</div><div class="d">{{ _("每单 {0} 台 · 上限 {1} · 间隔 {2}s", t.quantity, t.price_cap if t.price_cap is not none else _("不限"), t.poll_interval) }}</div></div>
+</div>
+<div class="meta-pills">
+  <span class="tag gray">{{ _("购买时长：") }}{{ DURATION_CN.get(t.duration, t.duration) }}</span>
+  <span class="tag gray">{{ _("计费：") }}{{ PRICING_MODE_CN.get(t.pricing_mode, t.pricing_mode) }}</span>
+  <span class="tag gray">{{ _("系统：") }}<span class="mono">{{ t.os_code }}</span></span>
+  <span class="tag gray">{{ _("快速估价税率：") }}{{ ((t.vat_rate - 1) * 100)|round(1) }}% ({{ t.vat_rate }})</span>
+  {% if t.extra_addons %}<span class="tag accent">{{ _("附加项：") }}{{ t.extra_addons }}</span>{% endif %}
+  <span class="tag gray">{{ _("创建于：") }}{{ t.created_at|lt }}</span>
+  {% if t.last_poll_at %}<span class="tag gray">{{ _("上次轮询：") }}{{ t.last_poll_at|lt }}</span>{% endif %}
 </div>
 <div class="card">
-  <h2>{{ _("监控型号（按优先级）") }}</h2>
+  <h2>{{ ic("unordered-list") }} {{ _("监控型号（按优先级）") }}</h2>
   <div class="tablewrap"><table class="t"><thead><tr><th>#</th><th>{{ _("型号") }}</th><th>{{ _("内存") }}</th><th>{{ _("硬盘") }}</th><th>{{ _("带宽") }}</th><th>{{ _("机房（优先级）") }}</th></tr></thead><tbody>
   {% for p in plans %}<tr><td class="muted" style="font-variant-numeric:tabular-nums">{{ loop.index }}</td>
     <td class="name"><b>{{ p.name }}</b> <code class="pc">{{ p.planCode }}</code>{% if p.cpu %}<small>{{ p.cpu }}{% if p.cores %} · {{ p.cores }}{% endif %}</small>{% endif %}{% if p.priceCap is defined %}<small>{{ _("首期含税上限") }} {{ "%.2f"|format(p.effectiveCap) }}</small>{% endif %}</td>
@@ -35,31 +44,47 @@
   </tbody></table></div>
 </div>
 <div class="card">
-  <div class="row between"><h2>{{ _("实时库存（本任务型号）") }}</h2><div class="livebar"><span class="dot off" id="dot"></span><span id="prebuilt"></span></div></div>
+  <div class="row between"><h2>{{ ic("radar-chart") }} {{ _("实时库存（本任务型号）") }}</h2><div class="livebar"><span class="dot off" id="dot"></span><span id="prebuilt"></span></div></div>
   <div class="tablewrap"><table class="t"><thead><tr><th>{{ _("型号") }}</th><th>{{ _("内存") }}</th><th>{{ _("硬盘") }}</th><th>{{ _("有货机房") }}</th></tr></thead><tbody id="stock"><tr><td colspan="4" class="empty">{{ _("等待数据…") }}</td></tr></tbody></table></div>
 </div>
 <div class="card">
-  <div class="row between"><h2>{{ _("实时日志") }} <span id="livepoll" class="livepoll off">{{ _("连接中…") }}</span></h2><label class="toggle"><input type="checkbox" class="vh" role="switch" id="autoscroll" checked><span class="tr"></span>{{ _("自动滚动") }}</label></div>
+  <div class="row between">
+    <h2>{{ ic("file-text") }} {{ _("实时日志") }} <span id="livepoll" class="livepoll off">{{ _("连接中…") }}</span></h2>
+    <div class="log-tools">
+      <div class="pillbar" id="logfilters">
+        <button type="button" class="pill on" data-lf="all">{{ _("全部") }}</button>
+        <button type="button" class="pill" data-lf="hit">{{ _("有货·下单") }}</button>
+        <button type="button" class="pill" data-lf="err">{{ _("异常·警告") }}</button>
+      </div>
+      <span class="muted small" id="logcount"></span>
+      <button type="button" class="sm ghost" id="copylog" title="{{ _('复制当前日志') }}">{{ ic("copy") }} {{ _("复制") }}</button>
+      <label class="toggle" style="margin-right:0"><input type="checkbox" class="vh" role="switch" id="autoscroll" checked><span class="tr"></span>{{ _("自动滚动") }}</label>
+    </div>
+  </div>
   <pre id="log" class="log"></pre>
 </div>
-<div class="card"><h2>{{ _("订单 / 预览记录") }}</h2>{% include "_orders_table.html" %}</div>
+<div class="card"><h2>{{ ic("shopping-cart") }} {{ _("订单 / 预览记录") }}</h2>{% include "_orders_table.html" %}</div>
 {% endblock %}
 {% block scripts %}
 <script nonce="{{ csp_nonce }}">
 const TID = {{ t.id }}, DCL = {{ DC_LABEL|tojson }}, WAS_RUNNING = {{ 'true' if live else 'false' }};
-let after = 0, es = null, sseFails = 0, pollTimer = null, busy = false, lastState = null;
+const HIT_MARKERS = new Set(['STOCK_FOUND', 'STOCK', 'PREVIEW', 'PREVIEW_OK', 'ORDER_TRY', 'ORDER_PLACED', 'ORDER_PAID', 'DONE']);
+const ERR_MARKERS = new Set(['ERROR', 'ORDER_FAIL', 'PENDING_CONFIRM', 'ORDER_UNPAID', 'AUTH_FAIL', 'PREVIEW_FAIL', 'ORDER_OVER_CAP', 'BACKOFF', 'AUTH_SLOW', 'WARN', 'NO_MATCH']);
+let after = 0, totalLines = 0, es = null, sseFails = 0, pollTimer = null, busy = false, lastState = null;
 const logEl = document.getElementById('log'), $id = x => document.getElementById(x);
 function apply(d){
   lastState = d;
   const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
   let added = 0, html = '';
   for (const l of d.logs || []) {
-    if (l.id <= after) continue;           // de-dupe (reconnects / overlapping polls)
-    after = l.id; added++;
-    html += `<span class="m m-${esc(l.marker)}">${l.iso ? fmtLocal(l.iso) : esc(l.ts)} ${esc(l.marker)}</span> ${esc(l.msg)}\n`;
+    if (l.id <= after) continue;
+    after = l.id; added++; totalLines++;
+    const cls = (HIT_MARKERS.has(l.marker) ? ' is-hit' : '') + (ERR_MARKERS.has(l.marker) ? ' is-err' : '');
+    html += `<span class="log-ln${cls}"><span class="m m-${esc(l.marker)}">${l.iso ? fmtLocal(l.iso) : esc(l.ts)} ${esc(l.marker)}</span> ${esc(l.msg)}\n</span>`;
   }
   if (added) {
     logEl.insertAdjacentHTML('beforeend', html);
+    $id('logcount').textContent = `${totalLines} ${T('行')}`;
     if ($id('autoscroll').checked && (atBottom || added === (d.logs || []).length)) logEl.scrollTop = logEl.scrollHeight;
   }
   const st = $id('st'); st.textContent = d.status_cn; st.className = 'st st-' + d.status;
@@ -72,9 +97,9 @@ function apply(d){
   else s.innerHTML = d.stock.map(x=>`<tr><td class="name"><b>${esc(x.label||x.plan)}</b> <code class="pc">${esc(x.plan||'')}</code></td><td class="small" title="${esc(x.memory)}">${esc(x.ramL||x.memory)}</td>
     <td class="small" title="${esc(x.storage)}">${x.default?`<span class="tag green">${T('基础')}</span> `:''}${esc(x.diskL||x.storage)}</td><td class="wrap">${x.dcs.map(p=>`<span style="margin-right:8px;white-space:nowrap">${esc(DCL[p[0]]||p[0])} ${avBadge(p[1])}</span>`).join('')}</td></tr>`).join('');
   d._recv = Date.now(); tick();
-  if (d.running !== WAS_RUNNING) setTimeout(() => location.reload(), 800);   // started/stopped/finished elsewhere
+  if (d.running !== WAS_RUNNING) setTimeout(() => location.reload(), 800);
 }
-function tick(){   // "第 N 次轮询 · 3 秒前" without waiting for the next message
+function tick(){
   const d = lastState, el = $id('livepoll'); if (!d || !el) return;
   if (!d.running) { el.textContent = T('任务未运行'); el.className = 'livepoll off'; return; }
   const age = d.lastPoll ? Math.max(0, Math.round(d.now - d.lastPoll + (Date.now() - d._recv) / 1000)) : null;
@@ -82,6 +107,16 @@ function tick(){   // "第 N 次轮询 · 3 秒前" without waiting for the next
   el.textContent = `${es && es.readyState === 1 ? T('实时推送') : T('轮询更新')} ${T('· 第 {0} 次轮询', d.polls)}` + (age != null ? ` ${T('· {0} 秒前', age)}` : '') +
     (d.lastMs ? ` ${T('· 耗时 {0}ms', d.lastMs)}` : '') + (d.in_stock ? T(' · 有匹配库存') : T(' · 无匹配库存')) + (d.feedError ? T(' · 查询出错') : '');
 }
+$id('logfilters')?.addEventListener('click', e => {
+  const b = e.target.closest('[data-lf]'); if (!b) return;
+  document.querySelectorAll('#logfilters [data-lf]').forEach(x => x.classList.toggle('on', x === b));
+  logEl.classList.remove('flt-hit', 'flt-err');
+  if (b.dataset.lf === 'hit') logEl.classList.add('flt-hit');
+  else if (b.dataset.lf === 'err') logEl.classList.add('flt-err');
+});
+$id('copylog')?.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(logEl.innerText); } catch (_) {}
+});
 async function poll(){
   if (busy || document.hidden) return; busy = true;
   try { const r = await fetch(`/api/tasks/${TID}/logs?after=${after}`); if (r.ok) apply(await r.json()); } catch (e) {} finally { busy = false; }
@@ -92,7 +127,7 @@ function startSSE(){
   es = new EventSource(`/api/tasks/${TID}/stream?after=${after}`);
   es.onmessage = e => { sseFails = 0; try { apply(JSON.parse(e.data)); } catch (_) {} };
   es.addEventListener('gone', () => { es.close(); });
-  es.onerror = () => { if (++sseFails >= 3) { es.close(); es = null; startPolling(); } };   // proxy that buffers SSE -> poll
+  es.onerror = () => { if (++sseFails >= 3) { es.close(); es = null; startPolling(); } };
 }
 poll().then(startSSE); setInterval(tick, 1000);
 </script>

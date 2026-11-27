@@ -1,17 +1,129 @@
-{% extends "base.html" %}{% from "_macros.html" import ovh_problem, ovh_time %}
-{% block title %}{{ _("OVH 订单进度") }}{% endblock %}
+{% extends "base.html" %}{% from "_macros.html" import ic, ovh_problem, ovh_time %}
+{% block title %}{{ _("OVH 订单进度") }} #{{ order_id }}{% endblock %}
 {% block content %}
-<div class="pagehead"><div><h1>{{ _("OVH 订单进度") }} <code>#{{ order_id }}</code></h1></div><a class="btn" href="/orders">{{ _("返回订单记录") }}</a></div>
+{% set st_cls = {'delivered': 'green', 'delivering': 'cyan', 'checking': 'amber', 'documentsRequested': 'amber', 'notPaid': 'amber', 'cancelled': 'gray', 'cancelling': 'gray'}.get(raw_status, 'gray') %}
+<div class="pagehead">
+  <div>
+    <h1>{{ ic("node-index") }} {{ _("OVH 订单进度") }} <code>#{{ order_id }}</code><button type="button" class="copybtn" data-copy="{{ order_id }}" title="{{ _('复制订单号') }}">{{ ic("copy") }}</button> <span class="tag {{ st_cls }}">{{ status or '–' }}</span></h1>
+    <p>{{ endpoint }}{% if date %} · {{ _("创建于") }} {{ ovh_time(date) }}{% endif %}{% if summary and summary.model %} · {{ summary.model }}{% endif %}{% if summary and summary.dcLabel %} · {{ summary.dcLabel }}{% endif %}</p>
+  </div>
+  <div class="row">
+    {% if url %}<a class="btn {{ 'primary' if raw_status == 'notPaid' }}" href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ ic("link") }} {{ _("去 OVH 付款") if raw_status == 'notPaid' else _("OVH 订单单据") }}</a>{% endif %}
+    {% if local_order %}<a class="btn" href="/orders/{{ local_order.id }}">{{ ic("crown") }} {{ _("本站配置对比") }}</a>{% endif %}
+    {% if summary and summary.domain and raw_status == 'delivered' %}<a class="btn" href="{{ request.url_for('server_detail', endpoint=endpoint, name=summary.domain) }}">{{ ic("cloud-server") }} {{ _("管理服务器") }}</a>{% endif %}
+    <a class="btn ghost" href="/orders">{{ _("返回订单记录") }}</a>
+  </div>
+</div>
+
+{% if error %}
+<section class="card"><div class="empty">{{ ovh_problem(error) }}</div></section>
+{% else %}
+
+{% if has_fraud or raw_status == 'documentsRequested' %}
+<div class="flash warn">
+  {{ ic("warning") }}
+  <div>
+    <b>{{ _("该订单触发了 OVH 风控人工审核或资料核验") }}</b><br>
+    {{ _("OVH 可能会发送邮件要求确认订单或补充身份证明，建议查看") }}
+    <a href="/ovh?endpoint={{ endpoint }}&amp;section=messages">{{ _("OVH 邮件记录") }}</a>
+    {{ _("或前往 OVH 控制台工单中心跟进。") }}
+  </div>
+</div>
+{% endif %}
+
+{% if steps %}
 <section class="card">
-  {% if error %}<p>{{ ovh_problem(error) }}</p>{% else %}
-  <dl class="kv">
-    <dt>{{ _("状态") }}</dt><dd>{{ status or '–' }}</dd>
-    <dt>{{ _("OVH 付款记录") }}</dt><dd>{{ ovh_time(payment_date) }}{% if payment_type %} · {{ payment_type }}{% endif %}</dd>
-  </dl>
-  {% if follow_error %}<p class="muted">{{ ovh_problem(follow_error) }}</p>{% elif events %}
-  <div class="tablewrap"><table class="t"><thead><tr><th>{{ _("时间") }}</th><th>{{ _("事件") }}</th></tr></thead>
-    <tbody>{% for event in events %}<tr><td>{{ ovh_time(event.date) }}</td><td>{% if event.label == 'FRAUD_MANUAL_REVIEW' %}{{ _("需要人工审核") }}{% elif event.label == 'FRAUD_CHECK' %}{{ _("开始风控检查") }}{% else %}{{ event.description or event.label }}{% endif %}{% if event.label %}<div class="mono small muted">{{ event.label }}</div>{% endif %}</td></tr>{% endfor %}</tbody>
-  </table></div>{% else %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}
-  {% endif %}
+  <h2>{{ ic("deployment-unit") }} {{ _("官方交付阶段") }}</h2>
+  <ol class="ovh-steps" style="margin-bottom:0">
+    {% for s in steps %}
+    {% set scls = {'DONE': 'is-done', 'DOING': 'is-doing', 'ERROR': 'is-error'}.get(s.status, 'is-todo') %}
+    {% set stag = {'DONE': 'green', 'DOING': 'cyan', 'ERROR': 'red'}.get(s.status, 'gray') %}
+    <li class="ovh-step {{ scls }}">
+      <div class="sh"><span>{{ loop.index }}. {{ s.title }}</span><span class="tag {{ stag }}">{{ s.statusCn }}</span></div>
+      <span class="muted small">{% if s.latest %}{{ ovh_time(s.latest) }}{% else %}{{ s.statusCn }}{% endif %}</span>
+    </li>
+    {% endfor %}
+  </ol>
 </section>
+{% endif %}
+
+<div class="grid2">
+  <section class="card">
+    <h2>{{ ic("credit-card") }} {{ _("订单与付款信息") }}</h2>
+    <dl class="kv">
+      <dt>{{ _("当前状态") }}</dt><dd><span class="tag {{ st_cls }}">{{ status or '–' }}</span></dd>
+      <dt>{{ _("下单时间") }}</dt><dd>{{ ovh_time(date) }}</dd>
+      {% if expiration and raw_status == 'notPaid' %}<dt>{{ _("付款有效期") }}</dt><dd>{{ ovh_time(expiration) }}</dd>{% endif %}
+      <dt>{{ _("OVH 付款记录") }}</dt>
+      <dd>{% if payment_date %}<span class="pay ok">{{ ic("check-circle") }} {{ ovh_time(payment_date) }}</span>{% if payment_type %} · {{ payment_type }}{% endif %}{% elif raw_status == 'notPaid' %}<span class="pay no">{{ _("待付款") }}</span>{% else %}–{% endif %}</dd>
+      {% if amount_ex_tax %}<dt>{{ _("不含税金额") }}</dt><dd>{{ amount_ex_tax }}</dd>{% endif %}
+      {% if tax %}<dt>{{ _("税额") }}</dt><dd>{{ tax }}</dd>{% endif %}
+      <dt>{{ _("含税总额") }}</dt><dd class="price">{{ amount or '–' }}{% if amount_cny %} <span class="muted small">{{ amount_cny }}</span>{% endif %}</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>{{ ic("cloud-server") }} {{ _("订购配置摘要") }}</h2>
+    {% if summary and (summary.model or summary.cpu or summary.domain or summary.ref) %}
+    <dl class="kv">
+      <dt>{{ _("订单类型") }}</dt><dd><span class="tag gray">{{ summary.kindCn }}</span>{% if summary.period %} · {{ summary.period }}{% endif %}</dd>
+      {% if summary.model %}<dt>{{ _("机型") }}</dt><dd><b>{{ summary.model }}</b>{% if summary.dcLabel %} · {{ summary.dcLabel }}{% endif %}</dd>{% endif %}
+      {% if summary.cpu %}<dt>CPU</dt><dd>{{ summary.cpu }}</dd>{% endif %}
+      {% if summary.ram %}<dt>{{ _("内存") }}</dt><dd>{{ summary.ram }}</dd>{% endif %}
+      {% if summary.disks %}<dt>{{ _("硬盘") }}</dt><dd>{{ summary.disks|join(' + ') }}</dd>{% endif %}
+      {% if summary.bandwidth %}<dt>{{ _("带宽") }}</dt><dd>{{ summary.bandwidth }}</dd>{% endif %}
+      {% if summary.domain %}<dt>{{ _("关联服务名") }}</dt><dd class="mono">{{ summary.domain }}<button type="button" class="copybtn" data-copy="{{ summary.domain }}" title="{{ _('复制') }}">{{ ic("copy") }}</button></dd>{% endif %}
+      {% if summary.ref %}<dt>{{ _("关联单据") }}</dt><dd class="mono">{{ summary.ref }}</dd>{% endif %}
+    </dl>
+    {% elif items %}
+    <p class="muted small">{{ _("共 {0} 条订单明细，详见下方列表。", items|length) }}</p>
+    {% else %}
+    <div class="empty">{{ ic("shopping-cart") }}{{ _("暂无商品明细") }}</div>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2>{{ ic("history") }} {{ _("审核与处理事件流水") }}</h2>
+  {% if follow_error %}<p class="muted">{{ ovh_problem(follow_error) }}</p>
+  {% elif events %}
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th>{{ _("时间") }}</th><th>{{ _("阶段") }}</th><th>{{ _("事件") }}</th></tr></thead>
+    <tbody>
+      {% for event in events %}
+      <tr>
+        <td class="mono small">{{ ovh_time(event.date) }}</td>
+        <td>{% if event.step %}<span class="tag gray">{{ event.step }}</span>{% else %}–{% endif %}</td>
+        <td class="wrap">
+          <b>{{ event.title }}</b>
+          {% if event.description and event.description != event.title and not event.known %}<div class="small muted">{{ event.description }}</div>{% endif %}
+          {% if event.label %}<div class="mono small muted">{{ event.label }}</div>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<div class="empty">{{ ic("clock-circle") }}{{ _("暂无记录") }}</div>{% endif %}
+</section>
+
+{% if items %}
+<section class="card">
+  <h2>{{ ic("unordered-list") }} {{ _("原始订单明细") }} <span class="muted small">{{ _("共 {0} 行", items|length) }}</span></h2>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th>{{ _("项目描述") }}</th><th>{{ _("服务名 / 标识") }}</th><th class="num">{{ _("数量") }}</th><th class="num">{{ _("小计（不含税）") }}</th></tr></thead>
+    <tbody>
+      {% for it in items %}
+      <tr>
+        <td class="wrap">{{ it.description or '–' }}{% if it.detailType %} <span class="tag gray">{{ it.detailType }}</span>{% endif %}</td>
+        <td class="mono small muted">{{ it.domain if it.domain and it.domain != '*' else '–' }}</td>
+        <td class="num">{{ it.quantity or 1 }}</td>
+        <td class="num">{{ it.total or '–' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+
+{% endif %}
 {% endblock %}

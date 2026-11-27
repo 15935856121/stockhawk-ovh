@@ -3,14 +3,17 @@ import asyncio
 import os
 import sys
 import time
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("SECRET_KEY", "x" * 40)
+os.environ["DEFAULT_LANG"] = "zh"
 os.environ.setdefault("DATA_DIR", "/tmp/ovh-acct-test")
 os.makedirs(os.environ["DATA_DIR"], exist_ok=True)
 
 from app import account as A  # noqa: E402
 from app import ovh_engine as E  # noqa: E402
+from app import ovh_views as V  # noqa: E402
 from tests.fake_account import FakeAccountOVH as F  # noqa: E402
 
 E.make_client = lambda *a, **k: F()
@@ -53,7 +56,8 @@ s = {x["name"]: x for x in d["servers"]["rows"]}
 r1 = s["ns3141592.ip-203-0-113.eu"]
 check(r1["state"] == "ok" and r1["stateCn"] == "正常" and r1["dcLabel"] == "法国 GRA" and r1["displayName"] == "rise-paris-01", "ok: server state/dc/name")
 check(r1["cpu"] == "Intel Xeon-E 2386G" and r1["cores"] == 6 and r1["threads"] == 12 and r1["ram"] == "32 GB", "ok: cpu/ram")
-check(r1["disks"] == ["2×512 GB NVME"] and r1["bandwidthOut"] == r1["bandwidthIn"] == "1 Gbps" and r1["renew"] == "自动续费 · 每 1 个月", f"ok: disks/bw/renew {r1['disks']} {r1['bandwidthOut']}")
+check(r1["disks"] == ["2×512 GB NVME"] and r1["bandwidthOut"] == r1["bandwidthIn"] == "1 Gbps"
+      and r1["renew"] == "自动续费 · 每 1 个月", f"ok: disks/bw/renew {r1['disks']} {r1['bandwidthOut']}")
 check(r1["ip"] == "203.0.113.18" and r1["ips"] == ["2001:db8:403:3c76::/64"] and r1["ipCount"] == 2, f"ok: ips (main not repeated as /32) {r1['ips']}")
 r2 = s["ns5012345.ip-198-51-100.net"]
 check(r2["state"] == "error" and r2["stateCn"] == "故障" and r2["disks"] == ["4×2 TB SATA (raid5)"] and r2["renew"] == "手动续费" and r2["bandwidthOut"] == "250 Mbps", f"ok: second server {r2['disks']}")
@@ -75,6 +79,112 @@ check(d.get("authInvalid") and d["orders"] is None and d["servers"] is None and 
 F.mode = "empty"
 d = A.fetch_account("ovh-eu", CREDS)
 check(d["orders"]["total"] == 0 and d["servers"]["total"] == 0 and not d["errors"], "empty: zero orders/servers")
+
+
+class FakeViews(F):
+    mode = "ok"
+    mac = "02:00:00:00:00:02"
+    root = "/dedicated/server/ns3141592.ip-203-0-113.eu/networkInterfaceController"
+
+    def _get(self, path, **kw):
+        if path == self.root:
+            return [self.mac]
+        if path == f"{self.root}/{self.mac}":
+            return {"linkType": "public"}
+        if path == f"{self.root}/{self.mac}/mrtg":
+            assert kw["period"] == "daily"
+            return [{"timestamp": 1760000000, "value": {"unit": "bps", "value": 900 if kw["type"].endswith("upload") else 500}},
+                    {"timestamp": 1760000001, "value": None}]
+        if path == "/me/credit/balance":
+            return ["EUR"]
+        if path == "/me/credit/balance/EUR":
+            return {"balanceName": "EUR", "amount": {"text": "42.00 €"}}
+        if path == "/me/bill":
+            assert "date.from" in kw
+            return ["FR00012"]
+        if path == "/me/bill/FR00012":
+            return {"billId": "FR00012", "priceWithTax": {"value": 49.98, "text": "49.98 €", "currencyCode": "EUR"},
+                    "orderId": 231890455}
+        if path == "/me/notification/email/history":
+            return [4, 12, 9]
+        if path.startswith("/me/notification/email/history/"):
+            return {"id": int(path.rsplit("/", 1)[-1]), "subject": "OVH notification",
+                    "body": "<html><head><style>ignoreThis</style></head><body><p>Review</p><p>Check account</p></body></html>"}
+        if path == "/me/order/231890455/followUp":
+            return [{"step": "VALIDATING", "status": "DOING", "history": [
+                {"date": "2026-02-01T01:00:00Z", "label": "FRAUD_MANUAL_REVIEW"},
+                {"date": "2026-02-01T00:59:00Z", "label": "FRAUD_CHECK"},
+            ]}]
+        if path == "/me/order/231500118/payment":
+            return {"paymentDate": "2026-02-01T01:00:00Z", "paymentType": "debtAccount"}
+        return super()._get(path, **kw)
+
+
+f = FakeViews()
+network = V.server_network(f, "ns3141592.ip-203-0-113.eu", "daily")
+nic = network["interfaces"][0]
+check(nic["up"] == [[1760000000, 900]] and nic["down"] == [[1760000000, 500]], "network: real units, directions and missing samples")
+try:
+    V.server_network(f, "ns-unowned.example.test", "daily")
+except A.ServerNotFound:
+    check(not any("ns-unowned" in path for path in FakeViews.calls), "network: never queries an unowned server")
+else:
+    check(False, "network: rejects unowned server")
+check(V.account_overview(f)["credit"]["rows"][0]["amount"] == "42.00 €", "account: credit balance uses amount field")
+ov = V.account_overview(f)
+check(ov["profile"]["fullName"] == "Alex Martin" and ov["profile"]["organisation"] == "Example Cloud Ltd"
+      and ov["default_pm"] and ov["default_pm"]["subType"] == "VISA" and ov["prepaid"][0]["balance"] == "120.50 €",
+      "account: enriched profile, default VISA payment method and prepaid balance")
+bl = V.billing(f)
+check(bl["bills"]["rows"][0]["id"] == "FR00012" and bl["bills"]["sumText"] == "49.98 EUR", "billing: sumText and rows")
+vp = V.vps_inventory(f)
+check(vp["vps"]["rows"][0]["display"] == "edge-relay-fra" and vp["vps"]["rows"][0]["cores"] == 4
+      and vp["vps"]["rows"][0]["renew"] == "自动续费 · 每 1 个月", "vps: model, cores and renewal formatted")
+check([row["id"] for row in V.messages(f)["messages"]["rows"]] == [12, 9, 4], "messages: newest first")
+check(V.message(f, 12)["body"] == "Review\nCheck account", "messages: HTML content converted to text")
+tl = V.order_timeline(f, 231890455)
+check(tl["events"][0]["label"] == "FRAUD_MANUAL_REVIEW" and tl["has_fraud"] and tl["amount"] == "140.20 €"
+      and tl["summary"]["model"] == "Rise-1" and tl["steps"][0]["latest"] == "2026-02-01T01:00:00Z",
+      "orders: official review timeline + order metadata + summary")
+check(V.order_timeline(f, 231500118)["payment_date"] == "2026-02-01T01:00:00Z", "orders: cancelled order retains its payment record")
+sd = A.fetch_server_detail(f, "ns3141592.ip-203-0-113.eu")
+check(sd["current_boot"]["id"] == 1 and len(sd["tasks"]) == 2 and sd["server"]["gateway"] == "203.0.113.254",
+      "server detail: active boot, tasks and routing")
+from app.i18n import lang_scope
+with lang_scope("en"):
+    ov_en = V.account_overview(f)
+    vp_en = V.vps_inventory(f)
+    check(ov_en["default_pm"]["typeCn"] == "Credit card" and ov_en["default_pm"]["statusCn"] == "Valid",
+          f"ovh_views pool threads inherit English language: {ov_en['default_pm']}")
+    check(vp_en["vps"]["rows"][0]["stateCn"] == "Running" and "Auto-renew" in vp_en["vps"]["rows"][0]["renew"],
+          f"vps_inventory pool threads inherit English language: {vp_en['vps']['rows'][0]}")
+
+
+def test_view_routes():
+    from fastapi.testclient import TestClient
+    from app.main import LANG_COOKIE, app, require_user
+    from app.models import User
+
+    client = TestClient(app, cookies={LANG_COOKIE: "en"})
+    check(client.get("/ovh", follow_redirects=False).status_code == 303, "web: OVH account requires login")
+    app.dependency_overrides[require_user] = lambda: User(id=2, username="demo", is_admin=False)
+    with patch("app.main.account_ctx", return_value=(["ovh-eu"], {})), \
+            patch("app.worker.load_creds", return_value=CREDS), patch.object(E, "make_client", return_value=FakeViews()):
+        for url, marker in (
+            ("/ovh", "42.00 €"), ("/ovh?section=billing", "FR00012"), ("/ovh?section=vps", "VPS inventory"),
+            ("/ovh?section=messages", "message_id=12"), ("/ovh?section=messages&message_id=12", "Check account"),
+            ("/ovh/ovh-eu/orders/231890455", "FRAUD_MANUAL_REVIEW"),
+            ("/servers/ovh-eu/ns3141592.ip-203-0-113.eu/network", "900 bps"),
+        ):
+            page = client.get(url)
+            check(page.status_code == 200 and marker in page.text, f"web: {url}")
+        check(client.get("/servers/ovh-eu/ns3141592.ip-203-0-113.eu/network?period=invalid").status_code == 400,
+              "web: rejects an unsupported traffic range")
+        check(client.get("/ovh/ovh-eu/orders/9999").status_code == 404, "web: unknown order gives 404")
+    app.dependency_overrides.pop(require_user)
+
+
+test_view_routes()
 
 
 # cache: immediate return, background fetch, TTL, refresh gap

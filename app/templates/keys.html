@@ -1,9 +1,35 @@
 {% extends "base.html" %}{% from "_macros.html" import ic %}{% block title %}{{ _("OVH 密钥") }}{% endblock %}
 {% block content %}
-<div class="pagehead"><div><h1>{{ _("OVH API 密钥") }}</h1><p>{{ _("按下面 3 步操作，约 2 分钟。密钥用服务器密钥 Fernet 加密保存，保存后只显示打码值，不会再返回明文。") }}</p></div></div>
+<div class="pagehead">
+  <div><h1>{{ ic("key") }} {{ _("OVH API 密钥") }}</h1><p>{{ _("按下面 3 步操作，约 2 分钟。密钥用服务器密钥 Fernet 加密保存，保存后只显示打码值，不会再返回明文。") }}</p></div>
+</div>
+
+<div class="stats">
+  {% for ep in ENDPOINTS %}{% set c = creds[ep] %}
+  <div class="stat">
+    <div class="k">{{ ic("global") }} {{ ep }} · {{ guide[ep].name }}</div>
+    <div class="v" style="font-size:18px">
+      {% if c and c.verified_at %}{{ c.nichandle or _("已验证") }}
+      {% elif c and c.consumer_key %}{{ _("待验证") }}
+      {% elif c and c.pending %}{{ _("待授权") }}
+      {% else %}{{ _("未配置") }}{% endif %}
+    </div>
+    <div class="d">
+      {% if c and c.verified_at %}{{ _("验证于") }} {{ c.verified_at|lt }} · <a href="/ovh?endpoint={{ ep }}">{{ _("查看账户") }}</a>
+      {% elif c and c.consumer_key %}{{ _("点击下方「验证」检查连通性") }}
+      {% else %}{{ _("可随时在下方配置") }}{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  <div class="stat">
+    <div class="k">{{ ic("safety-certificate") }} {{ _("加密存储") }}</div>
+    <div class="v" style="font-size:18px">Fernet AES</div>
+    <div class="d">{{ _("仅后端解密调用 · 前端永不回显明文") }}</div>
+  </div>
+</div>
 
 <div class="card">
-  <h2>{{ _("获取密钥指引") }}</h2>
+  <h2>{{ ic("unordered-list") }} {{ _("获取密钥指引") }}</h2>
   <ol class="steps">
     <li><b>{{ _("选对区域，点「一键创建令牌」。") }}</b>{{ _("按你 OVH 账号注册的站点选择下面对应区域（不确定就看账号后台网址：欧洲站选 ovh-eu，加拿大/亚太/国际站选 ovh-ca，美国站选 ovh-us）。按钮会打开 OVH 官方的 createToken 页面，") }}<b>{{ _("所需权限已自动填好") }}</b>{{ _("。") }}</li>
     <li><b>{{ _("在 OVH 页面登录并填写：") }}</b>{{ _("用你") }}<b>{{ _("要下单的那个 OVH 账号") }}</b>{{ _("登录（ovh-eu / ovh-ca 会先跳到 OVH 登录页，登录后自动回到创建页面；ovh-us 是在同一页填账号密码）→\n      名称（") }}<code>Application name</code> / <code>Script name</code>{{ _("）随便填，如") }} <code>sniper</code> {{ _("→ 描述随便填 →") }}
@@ -21,7 +47,13 @@
     </div>
     {% endfor %}
   </div>
-  <p class="muted small" style="margin:14px 0 0">{{ ic("safety-certificate") }} {{ _("权限只够读账号信息、建购物车下单、查订单和只读查看账号已有的独立服务器，不能删服务器、不能重装、不能改账号。随时可以在 OVH 控制台撤销。\n  另一种方式：只在 createApp 创建应用拿到 Key/Secret，填入后点「生成 Consumer Key」，本站会向 OVH 申请并给出授权链接。") }}</p>
+  <p class="muted small" style="margin:14px 0 0">{{ ic("safety-certificate") }} {{ _("默认权限仅包含读取账号信息、建购物车下单、查订单以及只读查看独立服务器与 VPS，不含删机与写操作，随时可在 OVH 控制台撤销。\n  另一种方式：只在 createApp 创建应用拿到 Key/Secret，填入后点「生成 Consumer Key」，本站会向 OVH 申请并给出授权链接。") }}</p>
+  <details class="small muted">
+    <summary>{{ _("可选：如需在本站对独服执行「切换救援引导 / 硬重启 / 重装 Debian」，可在 createToken 页面额外添加这 3 条权限") }}</summary>
+    <div style="margin-top:6px">
+      <code>PUT /dedicated/server/*</code> · <code>POST /dedicated/server/*/reboot</code> · <code>POST /dedicated/server/*/reinstall</code>
+    </div>
+  </details>
 </div>
 
 {% if pending_url %}
@@ -34,10 +66,14 @@
 {% for ep in ENDPOINTS %}{% set c = creds[ep] %}
 <div class="card">
   <div class="row between"><h2>{{ ep }} <span class="muted small">{{ guide[ep].name }}</span></h2>
-    {% if c and c.verified_at %}<span class="tag green">{{ ic("check-circle") }} {{ _("已验证 {0} ·", c.nichandle) }} {{ c.verified_at|lt }}</span>
-    {% elif c and c.consumer_key %}<span class="tag amber">{{ ic("exclamation-circle") }} {{ _("已保存，未验证") }}</span>
-    {% elif c and c.pending %}<span class="tag amber">{{ ic("clock-circle") }} {{ _("Consumer Key 待授权") }}</span>
-    {% else %}<span class="tag gray">{{ _("未配置") }}</span>{% endif %}</div>
+    <div class="row" style="gap:6px">
+      {% if c and c.consumer_key %}<a class="btn sm ghost" href="/ovh?endpoint={{ ep }}">{{ ic("user") }} {{ _("账户概览") }}</a>{% endif %}
+      {% if c and c.verified_at %}<span class="tag green">{{ ic("check-circle") }} {{ _("已验证 {0} ·", c.nichandle) }} {{ c.verified_at|lt }}</span>
+      {% elif c and c.consumer_key %}<span class="tag amber">{{ ic("exclamation-circle") }} {{ _("已保存，未验证") }}</span>
+      {% elif c and c.pending %}<span class="tag amber">{{ ic("clock-circle") }} {{ _("Consumer Key 待授权") }}</span>
+      {% else %}<span class="tag gray">{{ _("未配置") }}</span>{% endif %}
+    </div>
+  </div>
   {% if c %}<p class="mono small muted" style="margin:-6px 0 12px">App Key {{ c.app_key or "-" }} · App Secret {{ c.app_secret or "-" }} · Consumer Key {{ c.consumer_key or "-" }}</p>{% endif %}
   <form method="post" action="/keys/save">
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="endpoint" value="{{ ep }}">

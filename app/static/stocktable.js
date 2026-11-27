@@ -11,25 +11,23 @@ class TaskSelection {
       memL: x.memL || "", stoL: x.stoL || "", priceCap: x.priceCap ?? ""}));
     this.onChange = onChange || (() => {}); this.max = max;
   }
-  // exact = this row's plan + config is pinned and its datacenter is in the item's list
   exact(r) { return this.items.findIndex(s => s.planCode === r.plan && s.memory === r.memory && s.storage === r.storage && s.dcs.includes(r.dc)); }
-  // covered = an item with "any" memory/storage/datacenter would also buy this row
   covered(r) { return this.items.findIndex(s => s.planCode === r.plan && (!s.memory || s.memory === r.memory) && (!s.storage || s.storage === r.storage) && (!s.dcs.length || s.dcs.includes(r.dc))); }
   toggleRow(r) {
     const i = this.exact(r);
     if (i >= 0) {
       const s = this.items[i]; s.dcs = s.dcs.filter(d => d !== r.dc);
-      if (!s.dcs.length) this.items.splice(i, 1);   // last datacenter removed => drop the item (never silently widen to "any")
+      if (!s.dcs.length) this.items.splice(i, 1);
     } else {
       const j = this.items.findIndex(s => s.planCode === r.plan && s.memory === r.memory && s.storage === r.storage && s.dcs.length);
-      if (j >= 0) this.items[j].dcs.push(r.dc);     // same machine + config: one item, several datacenters
+      if (j >= 0) this.items[j].dcs.push(r.dc);
       else if (this.items.length < this.max) this.items.push({planCode: r.plan, type: r.type, label: r.name, name: r.name,
         memory: r.memory, storage: r.storage, bandwidth: "", dcs: [r.dc], memL: r.ram, stoL: r.disk});
       else return false;
     }
     this.onChange(); return true;
   }
-  addWhole(p) {   // a whole model: any config (subject to "allow non-default"), any datacenter
+  addWhole(p) {
     if (this.items.length >= this.max || this.items.some(s => s.planCode === p.planCode && !s.memory && !s.storage && !s.dcs.length)) return;
     this.items.push({planCode: p.planCode, type: p.type, label: p.label || p.name, name: p.name || p.label, memory: "", storage: "", bandwidth: "", dcs: [], memL: "", stoL: ""});
     this.onChange();
@@ -44,6 +42,7 @@ class StockBrowser {
   /* o = {select, storageKey, subs, mine, selection, initialPlans, keepContext, onContext, onCatalog} */
   constructor(o) {
     this.o = o; this.last = null; this.timer = null; this.currency = "€"; this.plans = [];
+    this.sortBy = "av"; this.sortDir = 1;
     let saved = {}; try { saved = JSON.parse(localStorage.getItem(o.storageKey) || "{}"); } catch (e) {}
     this.saved = saved;
     if (!o.keepContext) { if (saved.endpoint) $id("endpoint").value = saved.endpoint; if (saved.subsidiary) $id("subsidiary").value = saved.subsidiary; }
@@ -68,7 +67,7 @@ class StockBrowser {
     $id("subs").innerHTML = list.map(s => `<option value="${s}">`).join("");
     if (fix && list.length && !list.includes(this.sub().toUpperCase())) $id("subsidiary").value = list[0];
   }
-  ensurePlan(pc, type, label) {   // deep links / saved items: make sure their model is listed in the table
+  ensurePlan(pc, type, label) {
     if (!this.picker.sel.some(s => s.planCode === pc)) { this.picker.sel.push({planCode: pc, type: type || "eco", label: label || pc}); this.picker.renderChips(); }
   }
   async loadCatalog() {
@@ -115,8 +114,17 @@ class StockBrowser {
   rows() {
     if (!this.last || !this.last.rows) return [];
     const f = $id("filter").value.trim().toLowerCase(), os = $id("onlyStock").checked, od = $id("onlyDefault").checked, sel = this.o.selection;
-    return this.last.rows.filter(x => (sel && sel.exact(x) >= 0) || ((!os || x.inStock) && (!od || x.default)
-      && (!f || [x.dc, x.dcLabel, x.memory, x.storage, x.ram, x.disk, x.name, x.plan].join(" ").toLowerCase().includes(f))));
+    const list = this.last.rows.filter(x => (sel && sel.exact(x) >= 0) || ((!os || x.inStock) && (!od || x.default)
+      && (!f || [x.dc, x.dcLabel, x.memory, x.storage, x.ram, x.disk, x.bandwidth, x.name, x.plan, x.cpu].join(" ").toLowerCase().includes(f))));
+    if (this.sortBy === "av" && this.sortDir === 1) return list;
+    const dir = this.sortDir;
+    return [...list].sort((a, b) => {
+      if (this.sortBy === "price") return ((a.price ?? 1e9) - (b.price ?? 1e9)) * dir;
+      if (this.sortBy === "first") return ((a.first ?? 1e9) - (b.first ?? 1e9)) * dir;
+      if (this.sortBy === "name") return (a.name.localeCompare(b.name) || a.plan.localeCompare(b.plan)) * dir;
+      if (this.sortBy === "dc") return (a.dcLabel || "").localeCompare(b.dcLabel || "") * dir;
+      return ((Number(!a.inStock) - Number(!b.inStock)) || (a.rank - b.rank) || ((a.price ?? 0) - (b.price ?? 0))) * dir;
+    });
   }
   render() {
     const last = this.last; if (!last || !last.rows) return;
@@ -129,19 +137,22 @@ class StockBrowser {
     const total = last.rows.length, inst = last.rows.filter(x => x.inStock).length;
     $id("count").textContent = T('共 {0} 个 配置×机房 组合，其中 {1} 个有货；当前显示 {2} 条', total, inst, rows.length);
     this.shown = rows.slice(0, 600);
-    const cols = sel ? 9 : 9;
+    const cols = 9;
     $id("rows").innerHTML = this.shown.length ? this.shown.map((x, i) => {
       const ex = sel ? sel.exact(x) : -1, cv = sel && ex < 0 ? sel.covered(x) : -1;
       const pick = sel ? `<td class="selcol"><span class="rowpick${ex >= 0 ? " on" : ""}${cv >= 0 ? " cov" : ""}" title="${ex >= 0 ? T('已选 · 优先级 {0}（再点一次取消）', ex + 1) : cv >= 0 ? T('已被第 {0} 项（任意配置/机房）覆盖；点选可单独指定', cv + 1) : T('加入任务')}"><input type="checkbox" class="vh" data-r="${i}" ${ex >= 0 ? "checked" : ""} aria-label="${T('加入任务')}"><span class="box">${ex >= 0 ? ex + 1 : cv >= 0 ? "≈" + (cv + 1) : ICON("plus")}</span></span></td>` : "";
+      const baseQs = !sel && x.orderable !== false ? new URLSearchParams({plan: x.plan, type: x.type, dc: x.dc, memory: x.memory, storage: x.storage, endpoint: this.ep(), subsidiary: this.sub()}) : null;
+      const setupHint = x.setup != null ? (x.setup > 0 ? `<span class="cny" title="${T('一次性安装 / 配置费')}">+${esc(x.currency)}${x.setup.toFixed(2)} ${T('安装费')}</span>` : `<span class="cny">${T('免安装费')}</span>`) : "";
       return `<tr class="${ex >= 0 ? "picked" : ""}" ${sel ? `data-r="${i}"` : ""}>${pick}
     <td class="name"><b>${esc(x.name)}</b><small>${esc(x.cpu)}</small></td>
     <td><code title="${x.type === "eco" ? T('Eco 目录') : T('Bare Metal 目录')}">${esc(x.plan)}</code></td>
     <td>${esc(x.dcLabel)}</td>
     <td title="${esc(x.memory)}">${esc(x.ram)}</td>
-    <td title="${esc(x.storage)}">${x.default ? `<span class="tag green">${T('基础')}</span> ` : ""}${esc(x.disk)}</td>
+    <td title="${esc(x.storage)}">${x.default ? `<span class="tag green">${T('基础')}</span> ` : ""}${esc(x.disk)}${x.bandwidth ? `<small class="upd">${esc(x.bandwidth)}</small>` : ""}</td>
     <td>${avBadge(x.availability)}<small class="upd" title="${T('该型号库存最近一次刷新时间')}">${(upd[x.plan] || {}).updatedTs ? fmtLocal(upd[x.plan].updatedTs).slice(6) : esc((upd[x.plan] || {}).updated || "")}</small>${x.orderable === false ? ` <span class="tag amber" title="${esc(x.why)}${T('。OVH 的库存接口列出了这个硬件，但目录和购物车里没有对应配件，无法单独下单')}">${T('不可下单')}</span>` : ""}</td>
-    <td class="num price">${x.price != null ? esc(x.currency) + x.price.toFixed(2) + cny(x.price) : "–"}</td><td class="num price-first">${x.first != null ? esc(x.currency) + x.first.toFixed(2) + cny(x.first) : "–"}</td>
-    ${sel ? "" : `<td>${x.orderable === false ? "" : `<a class="btn sm" href="/tasks/new?${new URLSearchParams({plan: x.plan, type: x.type, dc: x.dc, memory: x.memory, storage: x.storage, endpoint: this.ep(), subsidiary: this.sub()})}" title="${T('用这个配置新建任务')}">${T('新建任务')}</a>`}</td>`}</tr>`; }).join("")
+    <td class="num price">${x.price != null ? esc(x.currency) + x.price.toFixed(2) + cny(x.price) : "–"}</td>
+    <td class="num price-first">${x.first != null ? esc(x.currency) + x.first.toFixed(2) + cny(x.first) + setupHint : "–"}</td>
+    ${sel ? "" : `<td class="actions"><div class="row">${baseQs ? `<a class="btn sm" href="/tasks/new?${baseQs}" title="${T('用这个配置新建任务')}">${T('新建任务')}</a><a class="copybtn" style="width:28px;height:28px" href="/tasks/new?${baseQs}&mode=notify" title="${T('新建仅提醒任务')}">${ICON("bell")}</a>` : ""}</div></td>`}</tr>`; }).join("")
       : `<tr><td colspan="${cols}" class="empty">${ICON("search")}${last.feeds.some(x => x.loading) ? T('首次加载中…') : T('没有符合条件的库存')}</td></tr>`;
   }
   bind() {
@@ -150,13 +161,28 @@ class StockBrowser {
     $id("ctype").addEventListener("change", () => { this.save(); this.picker.renderDD(); });
     ["endpoint", "subsidiary"].forEach(k => $id(k).addEventListener("change", () => {
       if (k === "endpoint") this.fillSubs(!!this.o.select); this.save(); this.loadCatalog(); this.load(); this.o.onContext && this.o.onContext(k); }));
+    if ($id("quickKs")) $id("quickKs").onclick = () => this.quick("KS-");
     $id("quickRise").onclick = () => this.quick("RISE-");
     $id("quickAdv").onclick = () => this.quick("ADVANCE-");
     $id("clearSel").onclick = () => { this.picker.sel = []; this.picker.renderChips(); this.picker.renderDD(); this.save(); this.load(); };
     if ($id("importMine")) $id("importMine").onclick = () => {
       for (const m of this.o.mine || []) if (m.endpoint === this.ep() && !this.picker.sel.some(s => s.planCode === m.planCode)) this.picker.sel.push({planCode: m.planCode, type: m.type, label: m.label});
       this.picker.renderChips(); this.save(); this.load(); };
-    if (this.o.selection) {   // whole row is the hit target; the checkbox keeps it keyboard-accessible
+    document.querySelectorAll(".stocktable th.sortable[data-sort]").forEach(th => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.sort;
+        if (this.sortBy === key) this.sortDir = -this.sortDir;
+        else { this.sortBy = key; this.sortDir = 1; }
+        document.querySelectorAll(".stocktable th.sortable").forEach(h => {
+          const on = h === th;
+          h.classList.toggle("sorted", on);
+          const ind = h.querySelector(".sort-ind");
+          if (ind) ind.textContent = on ? (this.sortDir > 0 ? "↑" : "↓") : "";
+        });
+        this.render();
+      });
+    });
+    if (this.o.selection) {
       $id("rows").addEventListener("click", e => {
         if (e.target.closest("a,button,select")) return;
         const tr = e.target.closest("tr[data-r]"); if (!tr) return;
@@ -215,7 +241,6 @@ class SelectionTray {
       li.querySelector('[data-price-cap]').addEventListener('input', e => { it.priceCap = e.target.value; });
       const flip = el => { const c = el.dataset.c; it.dcs = it.dcs.includes(c) ? it.dcs.filter(x => x !== c) : [...it.dcs, c]; this.s.onChange(); };
       li.querySelectorAll(".dc[data-c]").forEach(el => { el.onclick = () => flip(el); el.onkeydown = e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(el); } }; });
-      // only the grip starts a drag, so selects / chips stay usable
       li.draggable = false; const g = li.querySelector(".grip");
       g.addEventListener("mousedown", () => li.draggable = true); g.addEventListener("touchstart", () => li.draggable = true, {passive: true});
       li.addEventListener("dragend", () => li.draggable = false);

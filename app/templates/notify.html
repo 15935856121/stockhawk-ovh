@@ -1,6 +1,31 @@
 {% extends "base.html" %}{% from "_macros.html" import ic %}{% block title %}{{ _("通知") }}{% endblock %}
 {% block content %}
-<div class="pagehead"><div><h1>{{ _("消息通知") }}</h1><p>{{ _("按类别推送到 Telegram 和/或 Webhook，每类可单独开关、单独测试") }}</p></div></div>
+<div class="pagehead"><div><h1>{{ ic("bell") }} {{ _("消息通知") }}</h1><p>{{ _("按类别推送到 Telegram 和/或 Webhook，每类可单独开关、单独测试") }}</p></div></div>
+
+{% set active_cats = n.cats.values()|select|list|length %}
+<div class="stats">
+  <div class="stat">
+    <div class="k">{{ ic("send") }} Telegram</div>
+    <div class="v" style="font-size:18px">{{ _("已配置") if (n.tg_token and n.tg_chat) else (_("缺少 Chat ID") if n.tg_token else _("未配置")) }}</div>
+    <div class="d">{{ ("Chat " ~ n.tg_chat) if n.tg_chat else _("支持私聊、群组与频道") }}</div>
+  </div>
+  <div class="stat">
+    <div class="k">{{ ic("api") }} Webhook</div>
+    <div class="v" style="font-size:18px">{{ _("已配置") if n.webhook else _("未配置") }}</div>
+    <div class="d mono">{{ n.webhook or _("支持 Bark / 飞书 / 企微中转") }}</div>
+  </div>
+  <div class="stat">
+    <div class="k">{{ ic("bell") }} {{ _("已开启类别") }}</div>
+    <div class="v" style="font-size:18px">{{ active_cats }} / {{ CATEGORIES|length }}</div>
+    <div class="d">{{ _("每类可独立发送测试消息") }}</div>
+  </div>
+  <div class="stat">
+    <div class="k">{{ ic("clock-circle") }} {{ _("有货防抖 / 语言") }}</div>
+    <div class="v" style="font-size:18px">{{ n.debounce }} {{ _("分钟") }}</div>
+    <div class="d">{{ 'English' if n.lang == 'en' else (_('中文') if n.lang == 'zh' else _('跟随面板语言')) }}</div>
+  </div>
+</div>
+
 <form method="post" action="/notify/save" id="nf"><button type="submit" class="vh" tabindex="-1" aria-hidden="true">{{ _("保存") }}</button>
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="grid2">

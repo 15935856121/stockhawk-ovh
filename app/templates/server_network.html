@@ -1,31 +1,74 @@
-{% extends "base.html" %}{% from "_macros.html" import ovh_problem %}
+{% extends "base.html" %}{% from "_macros.html" import ic, ovh_problem %}
 {% block title %}{{ _("网卡与流量") }} · {{ server_name }}{% endblock %}
 {% block content %}
-<div class="pagehead"><div><h1>{{ _("网卡与流量") }}</h1><p class="wrap mono">{{ server_name }}</p></div>
-  <a class="btn" href="{{ request.url_for('server_detail', endpoint=endpoint, name=server_name) }}">{{ _("返回服务器详情") }}</a>
-</div>
-<section class="card">
-  <div class="row between ovh-tools"><h2>{{ _("OVH 采样流量") }}</h2>
-    <nav class="row" aria-label="{{ _("流量周期") }}">{% for key, label in periods.items() %}
-      <a class="btn sm {{ 'primary' if key == period }}"{% if key == period %} aria-current="page"{% endif %} href="?period={{ key }}">{{ _(label) }}</a>
-    {% endfor %}</nav>
+<div class="pagehead">
+  <div>
+    <h1>{{ ic("bar-chart") }} {{ _("网卡与流量") }}{% if server_meta and server_meta.displayName %} <span class="muted">· {{ server_meta.displayName }}</span>{% endif %}</h1>
+    <p>
+      <span class="mono">{{ server_name }}</span><button type="button" class="copybtn" data-copy="{{ server_name }}" title="{{ _('复制') }}">{{ ic("copy") }}</button>
+      {% if server_meta and server_meta.dcLabel %} · {{ server_meta.dcLabel }}{% endif %}
+      {% if server_meta and server_meta.ip %} · <span class="mono">{{ server_meta.ip }}</span>{% endif %}
+      {% if server_meta and (server_meta.bandwidthOut or server_meta.bandwidthIn) %} · {{ _("登记带宽") }} ↑ {{ server_meta.bandwidthOut or '–' }} / ↓ {{ server_meta.bandwidthIn or '–' }}{% endif %}
+    </p>
   </div>
-  {% if error %}<p>{{ ovh_problem(error) }}</p>{% elif not interfaces %}<p class="muted">{{ _("没有可显示的网卡。") }}</p>{% endif %}
+  <div class="row">
+    <a class="btn" href="{{ request.url_for('server_detail', endpoint=endpoint, name=server_name) }}">{{ ic("arrow-left") }} {{ _("返回服务器详情") }}</a>
+  </div>
+</div>
+
+<section class="card" style="padding:12px 16px">
+  <div class="row between ovh-tools">
+    <h2 style="margin:0">{{ ic("radar-chart") }} {{ _("OVH MRTG 采样流量") }}</h2>
+    <nav class="subtabs" aria-label="{{ _('流量周期') }}">
+      {% for key, label in periods.items() %}
+      <a class="{{ 'on' if key == period }}"{% if key == period %} aria-current="page"{% endif %} href="?period={{ key }}">{{ _(label) }}</a>
+      {% endfor %}
+    </nav>
+  </div>
+  {% if error %}<div class="empty" style="padding-bottom:12px">{{ ovh_problem(error) }}</div>
+  {% elif not interfaces %}<div class="empty" style="padding-bottom:12px">{{ ic("gateway") }}{{ _("没有可显示的网卡。") }}</div>{% endif %}
 </section>
+
 {% for nic in interfaces %}
 <section class="card" data-network>
-  <div class="row between"><h2 class="mono">{{ nic.mac }}</h2><span class="tag gray">{{ _("公网") if nic.kind == 'public' else (_("私网") if nic.kind == 'private' else _("类型未知")) }}</span></div>
+  <div class="row between">
+    <h2 class="mono" style="margin:0">{{ ic("gateway") }} {{ nic.mac }}<button type="button" class="copybtn" data-copy="{{ nic.mac }}" title="{{ _('复制 MAC') }}">{{ ic("copy") }}</button></h2>
+    <div class="row" style="gap:6px">
+      {% if nic.vni %}<span class="tag gray mono" title="Virtual Network Interface">{{ nic.vni }}</span>{% endif %}
+      <span class="tag {{ 'cyan' if nic.kind == 'public' else ('violet' if nic.kind in ('private', 'vrack') else 'gray') }}">
+        {{ _("公网网卡") if nic.kind == 'public' else (_("内网 / vRack") if nic.kind in ('private', 'vrack') else _("类型未知")) }}
+      </span>
+    </div>
+  </div>
   {% if nic.up or nic.down %}
-    <div class="net-legend row"><span class="net-down">{{ _("下行") }}</span><span class="net-up">{{ _("上行") }}</span></div>
+    <div class="net-bar">
+      <div class="net-legend row" style="margin:0">
+        <span class="net-down">{{ _("下行（入站）") }}</span>
+        <span class="net-up">{{ _("上行（出站）") }}</span>
+      </div>
+      <div class="net-readout" data-readout>{{ _("移动鼠标查看任意时刻采样速率") }}</div>
+    </div>
     <canvas class="net-chart" aria-hidden="true"></canvas>
-    <div class="tablewrap"><table class="t"><thead><tr><th>{{ _("方向") }}</th><th>{{ _("最新采样") }}</th><th>{{ _("周期峰值") }}</th><th>{{ _("采样数") }}</th></tr></thead>
-      <tbody>{% for key, series in [('down', nic.down), ('up', nic.up)] %}<tr><td>{{ _("上行") if key == 'up' else _("下行") }}</td>
-        <td>{{ ('{:,.0f} bps'.format(series[-1][1])) if series else '–' }}</td><td>{{ ('{:,.0f} bps'.format(series|map(attribute=1)|max)) if series else '–' }}</td><td>{{ series|length }}</td>
-      </tr>{% endfor %}</tbody></table></div>
+    <div class="tablewrap"><table class="t">
+      <thead><tr><th>{{ _("方向") }}</th><th class="num">{{ _("最新采样") }}</th><th class="num">{{ _("周期平均") }}</th><th class="num">{{ _("周期峰值") }}</th><th class="num">{{ _("最低采样") }}</th><th class="num">{{ _("周期估算流量") }}</th><th class="num">{{ _("采样点") }}</th></tr></thead>
+      <tbody>
+        {% for key, label_cls, st in [('down', 'net-down', nic.stats.down), ('up', 'net-up', nic.stats.up)] %}
+        <tr>
+          <td><span class="{{ label_cls }}">{{ _("上行（出站）") if key == 'up' else _("下行（入站）") }}</span></td>
+          <td class="num"><b>{{ st.latest }}</b></td>
+          <td class="num">{{ st.avg }}</td>
+          <td class="num">{{ st.peak }}</td>
+          <td class="num muted">{{ st.min }}</td>
+          <td class="num">{{ st.volume }}</td>
+          <td class="num muted">{{ st.count }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
     <script type="application/json" nonce="{{ csp_nonce }}">{{ {'down': nic.down, 'up': nic.up}|tojson }}</script>
-  {% elif not nic.errors %}<p class="muted">{{ _("该网卡没有公网流量数据。") }}</p>{% endif %}
-  {% for problem in nic.errors %}<p class="muted small">{{ ovh_problem(problem) }}</p>{% endfor %}
+  {% elif not nic.errors %}<div class="empty">{{ ic("info-circle") }}{{ _("该网卡没有公网流量数据。") }}</div>{% endif %}
+  {% for problem in nic.errors %}<p class="muted small" style="margin:10px 0 0">{{ ovh_problem(problem) }}</p>{% endfor %}
 </section>
 {% endfor %}
 {% endblock %}
-{% block scripts %}<script nonce="{{ csp_nonce }}" src="/static/server_network.js?v=1"></script>{% endblock %}
+{% block scripts %}<script nonce="{{ csp_nonce }}" src="/static/server_network.js?v=2"></script>{% endblock %}

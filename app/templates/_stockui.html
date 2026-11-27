@@ -6,7 +6,7 @@
     <label>{{ _("API 区域") }}<select id="endpoint"{% if select %} name="endpoint"{% endif %}>{% for ep in ENDPOINTS %}<option{% if t and t.endpoint==ep %} selected{% endif %}>{{ ep }}</option>{% endfor %}</select></label>
     <label>{{ _("子公司（ovhSubsidiary）") if select else _("子公司") }}<input id="subsidiary"{% if select %} name="subsidiary"{% endif %} value="{{ t.subsidiary if t else 'IE' }}" list="subs"><datalist id="subs"></datalist></label>
     <label>{{ _("目录") }}<select id="ctype"><option value="all">{{ _("全部（Eco + Bare Metal）") }}</option>{% for k, v in CATALOG_TYPES.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
-    <label>{{ _("结果筛选") }}<input id="filter" placeholder="{{ _("机房 / 内存 / 硬盘 关键字，如 gra、128g、nvme") }}"></label>
+    <label>{{ _("结果筛选") }}<input id="filter" placeholder="{{ _("如 gra、64g、nvme…") }}"></label>
   </div>
   <div style="margin-top:14px"><label>{{ _("监控型号") if not select else _("浏览型号") }} <span class="hint">{{ _("可多选；选择会保存在本浏览器") if not select else _("先选要看的型号，再在下表点选具体的 配置 × 机房（可跨型号多选）") }}</span></label><div id="picker"></div></div>
   <div class="row" style="margin-top:12px">
@@ -16,6 +16,7 @@
     </div>
     <span class="grow"></span>
     {% if mine %}<button type="button" class="sm" id="importMine">{{ _("导入我的任务型号") }}</button>{% endif %}
+    <button type="button" class="sm" id="quickKs">{{ _("全选 KS") }}</button>
     <button type="button" class="sm" id="quickRise">{{ _("全选 RISE") }}</button>
     <button type="button" class="sm" id="quickAdv">{{ _("全选 ADVANCE") }}</button>
     <button type="button" id="clearSel" class="sm ghost">{{ _("清空") }}</button>
@@ -26,7 +27,18 @@
 {% if select %}<div class="wholebar" id="wholebar" hidden></div>{% endif %}
 <div class="tablewrap{% if select %} scrolly{% endif %}">
   <table class="t stocktable{% if select %} selectable{% endif %}">
-    <thead><tr>{% if select %}<th class="selcol" title="{{ _("点选 = 加入任务；序号 = 下单优先级") }}">{{ _("选择") }}</th>{% endif %}<th>{{ _("型号") }}</th><th>planCode</th><th>{{ _("机房") }}</th><th>{{ _("内存") }}</th><th>{{ _("硬盘") }}</th><th>{{ _("库存状态") }}</th><th class="num">{{ _("月费") }} <span class="hint">{{ _("不含税") }}</span></th><th class="num" title="{{ _("月费 + 一次性安装费（OVH 按月付会再收一个月），按子公司增值税估算；下单时以 OVH 购物车预览为准") }}">{{ _("首期") }} <span class="hint">{{ _("含税估算") }}</span></th>{% if not select %}<th></th>{% endif %}</tr></thead>
+    <thead><tr>
+      {% if select %}<th class="selcol" title="{{ _("点选 = 加入任务；序号 = 下单优先级") }}">{{ _("选择") }}</th>{% endif %}
+      <th class="sortable" data-sort="name">{{ _("型号") }}<span class="sort-ind"></span></th>
+      <th>planCode</th>
+      <th class="sortable" data-sort="dc">{{ _("机房") }}<span class="sort-ind"></span></th>
+      <th>{{ _("内存") }}</th>
+      <th>{{ _("硬盘 / 带宽") }}</th>
+      <th class="sortable sorted" data-sort="av">{{ _("库存状态") }}<span class="sort-ind">↑</span></th>
+      <th class="num sortable" data-sort="price">{{ _("月费") }} <span class="hint">{{ _("不含税") }}</span><span class="sort-ind"></span></th>
+      <th class="num sortable" data-sort="first" title="{{ _("月费 + 一次性安装费（OVH 按月付会再收一个月），按子公司增值税估算；下单时以 OVH 购物车预览为准") }}">{{ _("首期") }} <span class="hint">{{ _("含税估算") }}</span><span class="sort-ind"></span></th>
+      {% if not select %}<th></th>{% endif %}
+    </tr></thead>
     <tbody id="rows"><tr><td colspan="{{ 9 }}" class="empty">{{ ic("radar-chart") }}{{ _("先在上方选择要监控的型号") }}</td></tr></tbody>
   </table>
 </div>

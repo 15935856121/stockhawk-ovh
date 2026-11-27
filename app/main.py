@@ -129,6 +129,12 @@ templates.env.globals["STATUS_CN"] = STATUS_CN
 templates.env.globals["VAT_TABLE"] = P.VAT
 PAY_MODE_CN = TDict({"notify": "仅提醒", "dry": "只预览", "order": "只下单不付款", "pay": "下单并自动付款"})
 templates.env.globals["PAY_MODE_CN"] = PAY_MODE_CN
+templates.env.globals["MANAGER_URLS"] = A.MANAGER_URLS
+templates.env.globals["VPS_MANAGER_URLS"] = OV.VPS_MANAGER_URLS
+DURATION_CN = TDict({"P1M": "1 个月", "P3M": "3 个月", "P6M": "6 个月", "P12M": "12 个月", "P24M": "24 个月"})
+PRICING_MODE_CN = TDict({"default": "按月付", "upfront12": "预付 12 个月", "upfront24": "预付 24 个月"})
+templates.env.globals["DURATION_CN"] = DURATION_CN
+templates.env.globals["PRICING_MODE_CN"] = PRICING_MODE_CN
 
 
 def tg_status(db, user_id: int) -> tuple[bool, str]:
@@ -797,14 +803,15 @@ async def _stock_rows(endpoint: str, subsidiary: str, items: list[tuple[str, str
         cpu = ((plan_obj or {}).get("invoiceName", "").split(" | ") + [""])[1]
         feeds_info.append({"plan": pc, "name": name, "updated": localtime(feed.last_ok) if feed.last_ok else None, "updatedTs": feed.last_ok or None,
                            "error": feed.error, "interval": feed.interval(), "loading": feed.data is None})
-        base_mo = E.monthly_and_setup(plan_obj)[0] if plan_obj else None
+        base_mo, base_setup = E.monthly_and_setup(plan_obj) if plan_obj else (None, None)
+        def_bw = LB.bw_label(E.default_addons(plan_obj).get("bandwidth", "")) if plan_obj else ""
         for e in feed.data or []:
             if e.get("planCode") and e.get("planCode") != pc:
                 continue
             mem, sto = e.get("memory") or "", e.get("storage") or ""
-            price = first = None
+            price = first = setup_val = None
             if plan_obj and base_mo is not None:
-                price, setup = base_mo, E.monthly_and_setup(plan_obj)[1] or 0.0
+                price, setup = base_mo, base_setup or 0.0
                 for fam, want in (("memory", mem), ("storage", sto)):
                     code = E.addon_code(plan_obj, fam, want, synthesize=False)
                     a = cat["addons"].get(code or "")
@@ -812,19 +819,21 @@ async def _stock_rows(endpoint: str, subsidiary: str, items: list[tuple[str, str
                         mo_a, set_a = E.monthly_and_setup(a)
                         price += mo_a or 0.0
                         setup += set_a or 0.0
+                setup_val = round(setup, 2)
                 # what OVH bills on the first invoice (checked live against /order/cart/{id}/summary: RISE-1 IE = 140.20)
                 first = round((price + setup) * VAT_GUESS.get(subsidiary.upper(), 1.0), 2)
             is_def = E.is_default_config(plan_obj, mem, sto) if plan_obj else False
             can, why = E.orderable(plan_obj, mem, sto)
             if not can:
-                price = first = None   # no such addon: OVH has no price for this variant
+                price = first = setup_val = None   # no such addon: OVH has no price for this variant
             for d in e.get("datacenters") or []:
                 av = d.get("availability") or "unknown"
                 rows.append({"name": name, "cpu": cpu, "plan": pc, "type": ct, "dc": d.get("datacenter"),
                              "dcLabel": E.dc_label(d.get("datacenter") or ""), "memory": mem, "storage": sto,
-                             "ram": E.short_ram(mem), "disk": E.short_disk(sto), "default": is_def,
+                             "ram": E.short_ram(mem), "disk": E.short_disk(sto), "bandwidth": def_bw, "default": is_def,
                              "availability": av, "inStock": av not in E.UNAVAIL, "rank": AV_RANK.get(av, 6),
-                             "price": round(price, 2) if price is not None else None, "first": first, "currency": sym,
+                             "price": round(price, 2) if price is not None else None, "setup": setup_val,
+                             "first": first, "currency": sym,
                              "orderable": can, "why": why})
     rows.sort(key=lambda r: (not r["inStock"], r["rank"], r["plan"], r["price"] or 0, r["dc"]))
     code = next((c.get("currency") for c in cats.values() if c), "EUR")
@@ -920,8 +929,11 @@ async def api_stock_mine(user: User = Depends(require_user), db: Session = Depen
     for (ep, sub), items in groups.items():
         r = await _stock_rows(ep, sub, items[:30])
         for x in r["rows"]:
+            cur_code = FX.currency_for(sub, symbol=x.get("currency"))
             x["endpoint"] = ep
-            x["cny"] = FX.cny(x.get("price"), FX.currency_for(sub, symbol=x.get("currency"))) if x["inStock"] else ""
+            x["subsidiary"] = sub
+            x["cny"] = FX.cny(x.get("price"), cur_code) if x["inStock"] else ""
+            x["firstCny"] = FX.cny(x.get("first"), cur_code) if x["inStock"] and x.get("first") is not None else ""
         rows += [x for x in r["rows"] if x["inStock"]]
         feeds += r["feeds"]
     rows.sort(key=lambda r: (r["rank"], r["plan"], r["price"] or 0))
@@ -1328,7 +1340,7 @@ def order_detail(oid: int, request: Request, user: User = Depends(require_user),
     except Exception:
         detail = {}
     official = spec.get("official") if spec else None
-    if not official and o.kind == "order":
+    if not official and o.plan_code:
         from .tracker import official_for
         try:
             official = official_for(o)[0]
@@ -1389,8 +1401,8 @@ def _ovh_account_client(user: User, endpoint: str):
 async def ovh_account(request: Request, endpoint: str = "", section: str = "overview", message_id: int | None = None,
                       user: User = Depends(require_user), db: Session = Depends(get_db)):
     sections = {
-        "overview": ("账户概览", OV.account_overview), "vps": ("VPS 清单", OV.vps_inventory),
-        "billing": ("账单与退款", OV.billing), "messages": ("OVH 邮件", OV.messages),
+        "overview": (T("账户概览"), OV.account_overview), "vps": (T("VPS 清单"), OV.vps_inventory),
+        "billing": (T("账单与退款"), OV.billing), "messages": (T("OVH 邮件"), OV.messages),
     }
     if section not in sections:
         raise HTTPException(404)
@@ -1419,7 +1431,14 @@ async def ovh_order(endpoint: str, order_id: int, request: Request, user: User =
     view = await asyncio.to_thread(OV.order_timeline, c, order_id)
     if view.get("error") == "unavailable":
         raise HTTPException(404)
-    return render(request, "ovh_order.html", user, order_id=order_id, **view)
+    local_order = None
+    try:
+        with SessionLocal() as sdb:
+            local_order = sdb.scalar(select(Order).where(Order.user_id == user.id, Order.endpoint == endpoint,
+                                                        Order.order_id == str(order_id), Order.kind == "order").order_by(Order.id.desc()))
+    except Exception:
+        local_order = None
+    return render(request, "ovh_order.html", user, endpoint=endpoint, order_id=order_id, local_order=local_order, **view)
 
 
 # ---------------------------------------------------------------- dedicated servers
@@ -1462,7 +1481,17 @@ async def server_detail(endpoint: str, name: str, request: Request, user: User =
         raise HTTPException(403, T("OVH 密钥缺少服务器读取权限")) from None
     except Exception:
         raise HTTPException(502, T("暂时无法读取服务器详情")) from None
-    return render(request, "server_detail.html", user, endpoint=endpoint, **view)
+    local_order = None
+    local_lottery = False
+    try:
+        with SessionLocal() as sdb:
+            local_order = sdb.scalar(select(Order).where(Order.user_id == user.id, Order.endpoint == endpoint,
+                                                        Order.server_name == name, Order.kind == "order").order_by(Order.id.desc()))
+            if local_order and local_order.spec_json:
+                local_lottery = bool(json.loads(local_order.spec_json).get("lottery"))
+    except Exception:
+        local_order = None
+    return render(request, "server_detail.html", user, endpoint=endpoint, local_order=local_order, local_lottery=local_lottery, **view)
 
 
 @app.post("/servers/{endpoint}/{name}/actions")
@@ -1525,8 +1554,14 @@ def admin_page(request: Request, user: User = Depends(require_admin), db: Sessio
         running[uid] = running.get(uid, 0) + 1
     audits = list(db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(100)))
     names = {u.id: u.username for u in users}
+    feed_rows = []
+    for f in hub.stats():
+        info = LB.plan_info(f["endpoint"], E.SUBSIDIARIES.get(f["endpoint"], ["IE"])[0], f["plan"])
+        feed_rows.append({**f, "name": info["name"] if info["known"] else "", "cpu": info["cpu"]})
+    tracking_orders = db.scalar(select(func.count(Order.id)).where(Order.kind == "order", Order.track_state == "tracking")) or 0
+    total_orders = db.scalar(select(func.count(Order.id)).where(Order.kind == "order")) or 0
     return render(request, "admin.html", user, users=users, counts=counts, running=running, audits=audits, names=names,
-                  feeds=hub.stats(), total_requests=hub.requests)
+                  feeds=feed_rows, total_requests=hub.requests, tracking_orders=tracking_orders, total_orders=total_orders)
 
 
 @app.get("/healthz")

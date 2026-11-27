@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_macros.html" import ic %}{% block title %}{{ _("账号与安全") }}{% endblock %}
 {% block content %}
-<div class="pagehead"><div><h1>{{ _("账号与安全") }}</h1><p>{{ _("修改密码、退出所有设备、查看最近的账号活动") }}</p></div></div>
+<div class="pagehead"><div><h1>{{ ic("safety-certificate") }} {{ _("账号与安全") }}</h1><p>{{ _("修改密码、退出所有设备、查看最近的账号活动") }}</p></div></div>
 <div class="grid2">
   <div class="card">
     <h2>{{ ic("lock") }} {{ _("修改密码") }}</h2>
@@ -16,8 +16,10 @@
   <div class="card">
     <h2>{{ ic("safety-certificate") }} {{ _("登录状态") }}</h2>
     <dl class="kv">
-      <dt>{{ _("用户名") }}</dt><dd>{{ user.username }} {% if user.is_admin %}<span class="tag accent">{{ _("管理员") }}</span>{% endif %}</dd>
+      <dt>{{ _("用户名") }}</dt><dd><b>{{ user.username }}</b> {% if user.is_admin %}<span class="tag accent">{{ _("管理员") }}</span>{% endif %}</dd>
+      <dt>{{ _("账号创建于") }}</dt><dd>{{ user.created_at|lt }}</dd>
       <dt>{{ _("上次登录") }}</dt><dd>{{ user.last_login_at|lt }} <span class="muted mono small">{{ user.last_login_ip }}</span></dd>
+      <dt>{{ _("当前界面语言") }}</dt><dd>{{ "简体中文" if LANG() == "zh" else "English" }}</dd>
       <dt>{{ _("会话有效期") }}</dt><dd>{{ _("最长 14 天，3 天无操作自动退出") }}</dd>
     </dl>
     <form method="post" action="/account/logout-all" style="margin-top:14px"><input type="hidden" name="csrf" value="{{ csrf }}">
@@ -26,11 +28,25 @@
   </div>
 </div>
 <div class="card">
-  <h2>{{ ic("history") }} {{ _("最近活动") }} <span class="muted small">{{ _("最近 50 条") }}</span></h2>
+  <div class="row between">
+    <h2>{{ ic("history") }} {{ _("最近活动") }} <span class="muted small">{{ _("最近 50 条") }}</span></h2>
+    {% if logs|length > 4 %}<input type="search" data-search-target="acct-audit-tbody" autocomplete="off" placeholder="{{ _('搜索操作或 IP…') }}" style="width:210px;height:28px;margin:0;font-size:12.5px">{% endif %}
+  </div>
   <div class="tablewrap">{% if not logs %}<div class="empty">{{ ic("history") }}{{ _("暂无记录") }}</div>{% else %}
   <table class="t"><thead><tr><th>{{ _("时间") }}</th><th>{{ _("操作") }}</th><th>{{ _("详情") }}</th><th>IP</th></tr></thead>
-  <tbody>{% for a in logs %}<tr><td class="mono small">{{ a.ts|lt }}</td>
-  <td>{% if a.action in ("login_fail", "password_fail") %}<span class="tag amber">{{ ACTION_CN.get(a.action, a.action) }}</span>{% else %}{{ ACTION_CN.get(a.action, a.action) }}{% endif %}</td>
-  <td class="small wrap">{{ a.detail }}</td><td class="mono small muted">{{ a.ip }}</td></tr>{% endfor %}</tbody></table>{% endif %}</div>
+  <tbody id="acct-audit-tbody">{% for a in logs %}
+  <tr data-fitem>
+    <td class="mono small">{{ a.ts|lt }}</td>
+    <td>
+      {% if a.action in ("login_fail", "password_fail", "server_action_unknown") %}<span class="tag red">{{ ACTION_CN.get(a.action, a.action) }}</span>
+      {% elif a.action in ("server_install", "server_reboot", "keys_delete", "logout_all", "password_change") %}<span class="tag amber">{{ ACTION_CN.get(a.action, a.action) }}</span>
+      {% elif a.action.startswith("task_") or a.action.startswith("keys_") %}<span class="tag cyan">{{ ACTION_CN.get(a.action, a.action) }}</span>
+      {% else %}<span class="tag gray">{{ ACTION_CN.get(a.action, a.action) }}</span>{% endif %}
+    </td>
+    <td class="small wrap">{{ a.detail or "–" }}</td>
+    <td class="mono small muted">{{ a.ip or "–" }}</td>
+  </tr>{% endfor %}</tbody></table>
+  <div class="empty" data-filter-empty="acct-audit-tbody" hidden>{{ ic("search") }}{{ _("没有匹配的活动记录") }}</div>
+  {% endif %}</div>
 </div>
 {% endblock %}

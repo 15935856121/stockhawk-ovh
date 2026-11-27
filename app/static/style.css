@@ -135,8 +135,10 @@ label .hint{font-weight:400;color:var(--muted)}
 input,select,textarea{display:block;width:100%;margin-top:6px;height:34px;padding:0 10px;border-radius:var(--r);border:1px solid var(--border-strong);background:var(--surface);
   color:var(--fg);font:inherit;font-size:13.5px;outline:none;transition:border-color .12s,box-shadow .12s}
 textarea{height:auto;padding:8px 10px;min-height:80px}
-select{appearance:none;-webkit-appearance:none;padding-right:28px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
-  background-position:calc(100% - 15px) 15px,calc(100% - 10px) 15px;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+select{appearance:none;-webkit-appearance:none;-moz-appearance:none;padding-right:28px;line-height:32px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+select::-ms-expand{display:none}
+select::picker-icon{display:none}
 input:hover,select:hover,textarea:hover{border-color:var(--faint)}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
 input::placeholder{color:var(--faint)}
@@ -644,15 +646,102 @@ tr[data-r]:hover .rowpick .box{border-color:var(--accent);color:var(--accent)}
 .auth .disclaimer{text-align:center;margin-top:var(--s4)}
 
 .ovh-tools,.ovh-tools .row{flex-wrap:wrap}
-.ovh-tools select{width:auto}
-.server-search{margin:0 0 var(--s3)}
-.server-search input{width:min(100%,290px)}
-#myservers .srv[hidden]{display:none}
+.ovh-tools select{width:auto;margin-top:0;height:30px;line-height:28px;font-size:13px}
+.ovh-tools label{display:inline-flex;align-items:center;gap:6px;margin:0}
+.server-search{margin:0 0 var(--s3);gap:var(--s2)}
+.server-search input{width:280px;max-width:100%;margin-top:0;height:30px;font-size:13px}
+#myservers .srv[hidden],[data-fitem][hidden]{display:none!important}
 .ovh-list{margin:0;padding-left:var(--s5)}
 .ovh-list li{margin:var(--s1) 0}
-.ovh-message{white-space:pre-wrap;overflow-wrap:anywhere;max-width:80ch}
-.net-legend{gap:var(--s4);margin-top:var(--s2)}
-.net-legend span::before{content:"";display:inline-block;width:16px;height:3px;margin-right:6px;vertical-align:3px;background:currentColor}
-.net-down{color:var(--blue)}
-.net-up{color:var(--green)}
-.net-chart{display:block;width:100%;height:208px;margin:var(--s2) 0}
+.ovh-message{white-space:pre-wrap;overflow-wrap:anywhere;max-width:86ch;padding:var(--s4);border-radius:var(--r);background:var(--subtle);border:1px solid var(--border);font:13px/1.65 var(--mono);color:var(--fg)}
+.net-legend{gap:var(--s4);margin-top:var(--s2);font-size:12.5px}
+.net-legend span::before{content:"";display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:3px;background:currentColor}
+.net-down{color:var(--blue);font-weight:500}
+.net-up{color:var(--green);font-weight:500}
+.net-chart{display:block;width:100%;height:224px;margin:var(--s2) 0 var(--s3);cursor:crosshair}
+
+/* ---------- v2.2 UI & Practicality Enhancements ---------- */
+.inline-prob{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.inline-prob .ic{width:15px;height:15px;color:var(--amber)}
+
+/* Copy inline button */
+.copybtn{display:inline-grid;place-items:center;width:20px;height:20px;padding:0;margin-left:3px;border:1px solid transparent;border-radius:4px;
+  background:transparent;color:var(--faint);box-shadow:none;vertical-align:-4px;cursor:pointer;transition:color .12s,background .12s,border-color .12s}
+.copybtn .ic{width:12px;height:12px;color:currentColor}
+.copybtn:hover{background:var(--hover);border-color:var(--border);color:var(--fg)}
+.copybtn.copied{color:var(--green);background:var(--green-bg);border-color:var(--green-bd)}
+
+/* Segmented navigation & filter pills */
+.subtabs{display:inline-flex;padding:3px;gap:2px;border:1px solid var(--border);border-radius:var(--r);background:var(--subtle);flex-wrap:wrap}
+.subtabs a,.subtabs button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border:0;border-radius:4px;background:transparent;
+  color:var(--muted);font-size:12.5px;font-weight:500;text-decoration:none;box-shadow:none;transition:color .12s,background .12s}
+.subtabs a .ic,.subtabs button .ic{width:13px;height:13px;color:currentColor}
+.subtabs a:hover,.subtabs button:hover{color:var(--fg);background:transparent;text-decoration:none}
+.subtabs a.on,.subtabs button.on{background:var(--on);color:var(--fg);box-shadow:0 0 0 1px var(--border),var(--shadow-sm)}
+
+.filterbar{display:flex;align-items:center;justify-content:space-between;gap:var(--s2) var(--s3);flex-wrap:wrap;margin:0 0 var(--s3)}
+.filterbar input[type=search],.filterbar input[type=text]{width:280px;max-width:100%;height:30px;margin:0;font-size:12.5px}
+.pillbar{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+.pill{height:26px;padding:0 10px;gap:4px;border-radius:999px;border:1px solid var(--border);background:var(--subtle);color:var(--muted);font-size:12px;font-weight:500;box-shadow:none}
+.pill:hover{background:var(--hover);color:var(--fg);border-color:var(--border-strong)}
+.pill.on{background:var(--accent-soft);color:var(--accent-text);border-color:color-mix(in srgb,var(--accent) 40%,var(--border))}
+.pill em{font-style:normal;opacity:.85;font-size:11.5px;font-variant-numeric:tabular-nums}
+
+/* Sortable table headers */
+.t th.sortable{cursor:pointer;user-select:none;transition:color .12s}
+.t th.sortable:hover{color:var(--fg)}
+.t th.sortable .sort-ind{display:inline-block;margin-left:3px;font-size:10px;color:var(--faint);font-variant-numeric:tabular-nums}
+.t th.sortable.sorted{color:var(--fg)}
+.t th.sortable.sorted .sort-ind{color:var(--accent-text)}
+
+/* Payment method & balance cards on /ovh */
+.pm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:var(--s3)}
+.pm-card{border:1px solid var(--border);border-radius:var(--r);padding:var(--s3) var(--s4);background:var(--subtle);display:flex;flex-direction:column;gap:6px;min-width:0}
+.pm-card.is-default{border-color:color-mix(in srgb,var(--accent) 45%,var(--border));background:color-mix(in srgb,var(--accent) 4%,var(--surface))}
+.pm-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s2)}
+.pm-title{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;min-width:0;white-space:nowrap}
+.pm-title .ic{width:15px;height:15px;color:var(--muted)}
+.pm-label{font-size:12.5px;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pm-meta{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);font-size:12px;color:var(--muted);margin-top:auto;padding-top:4px}
+
+.bal-list{display:grid;gap:8px;margin-top:var(--s3)}
+.bal-row{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:9px 12px;border:1px solid var(--border);border-radius:var(--r);background:var(--subtle);font-size:13px}
+.bal-row .amt{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+.bal-row .amt .cny{display:block;font-size:11.5px;color:var(--muted);font-weight:400;margin-top:1px}
+.stocktable th,.stocktable td{padding-left:10px;padding-right:10px}
+
+/* OVH 4-stage order progress stepper */
+.ovh-steps{list-style:none;margin:0 0 var(--s4);padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s2)}
+.ovh-step{padding:10px 12px;border:1px solid var(--border);border-radius:var(--r);background:var(--subtle);font-size:12.5px;display:flex;flex-direction:column;gap:3px}
+.ovh-step .sh{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:600;color:var(--fg)}
+.ovh-step.is-done{border-color:var(--green-bd);background:color-mix(in srgb,var(--green-bg) 55%,var(--surface))}
+.ovh-step.is-doing{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:var(--accent-soft)}
+.ovh-step.is-error{border-color:var(--red-bd);background:var(--red-bg)}
+@media(max-width:860px){.ovh-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.ovh-steps{grid-template-columns:minmax(0,1fr)}}
+
+/* Server detail panels & danger zone */
+.subpanel{border:1px solid var(--border);border-radius:var(--r);padding:var(--s4);background:var(--subtle);display:flex;flex-direction:column;gap:var(--s2)}
+.subpanel h3{margin:0;font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:6px}
+.subpanel p{margin:0}
+.subpanel .btn,.subpanel button{align-self:flex-start}
+.subpanel.danger-box{border-color:color-mix(in srgb,var(--red-bd) 75%,var(--border));background:color-mix(in srgb,var(--red-bg) 45%,var(--surface))}
+.ip-list{display:flex;flex-direction:column;gap:3px}
+.ip-item{display:inline-flex;align-items:center;gap:2px}
+.fill-chip{cursor:pointer;border-style:dashed;transition:border-color .12s,background .12s}
+.fill-chip:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-text)}
+
+/* Network telemetry readout */
+.net-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);flex-wrap:wrap;margin-top:var(--s2)}
+.net-readout{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.net-readout b{font-weight:600;color:var(--fg)}
+
+/* Live log toolbar & filtering */
+.log-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+pre.log .log-ln{display:inline}
+pre.log.flt-hit .log-ln:not(.is-hit){display:none}
+pre.log.flt-err .log-ln:not(.is-err){display:none}
+
+/* Task meta strip */
+.meta-pills{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 var(--s4)}
+.srv-links{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}

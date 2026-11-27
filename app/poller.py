@@ -116,9 +116,21 @@ class PollHub:
         return feed
 
     def stats(self) -> list[dict]:
-        return [{"endpoint": f.endpoint, "plan": f.plan, "subscribers": len(f.subs),
-                 "viewers": time.time() < f.viewers_until, "interval": f.interval(),
-                 "polls": f.version, "last_ms": f.last_ms, "error": f.error} for f in self.feeds.values()]
+        out = []
+        for f in self.feeds.values():
+            in_stock = None
+            if f.data is not None:
+                in_stock = sum(
+                    1 for e in f.data for d in (e.get("datacenters") or [])
+                    if (d.get("availability") or "unknown") not in E.UNAVAIL
+                )
+            out.append({
+                "endpoint": f.endpoint, "plan": f.plan, "subscribers": len(f.subs),
+                "viewers": time.time() < f.viewers_until, "interval": f.interval(),
+                "polls": f.version, "last_ms": f.last_ms, "last_ok": f.last_ok or None,
+                "in_stock": in_stock, "error": f.error,
+            })
+        return out
 
     async def close(self):
         for c in self._clients.values():
