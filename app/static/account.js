@@ -50,7 +50,8 @@
     const left = daysTo(s.expiration);
     const soon = left != null && left <= 15;
     const isErr = s.state !== "ok" || (s.serviceStatus && s.serviceStatus !== "ok") || (left != null && left < 0);
-    const sstate = [s.state === "ok" && !isErr ? "ok" : "err", soon ? "soon" : ""].filter(Boolean).join(" ");
+    const upgraded = ["upgrade", "reported_upgrade"].includes(s.comparison?.result);
+    const sstate = [s.state === "ok" && !isErr ? "ok" : "err", soon ? "soon" : "", upgraded ? "upgrade" : ""].filter(Boolean).join(" ");
     const exp = s.expiration ? `${fmtDate(s.expiration)}${left != null && left >= 0 && left <= 15 ? ` <span class="tag amber">${left} ${T('天后')}</span>` : ""}${left != null && left < 0 ? ` <span class="tag red">${T('已过期')}</span>` : ""}` : "-";
     const cpu = s.cpu ? `${esc(s.cpu)}${s.cores ? ` <span class="muted">· ${s.cores}C${s.threads ? "/" + s.threads + "T" : ""}</span>` : ""}` : "-";
     const bw = s.bandwidthOut || s.bandwidthIn
@@ -67,7 +68,8 @@
         <div class="row nowrap">${tag(STATE_TAG[s.state], s.stateCn, s.state === "ok" ? "check-circle" : "warning")}${svc}</div></div>
       <div class="srv-meta">${s.dcLabel ? `<span>${ICON("environment")}${esc(s.dcLabel)} <span class="mono muted">${esc(s.datacenter)}</span></span>` : ""}
         ${s.model || s.commercialRange ? `<span>${ICON("cloud-server")}${esc(s.model || s.commercialRange)}</span>` : ""}
-        ${s.os ? `<span>${ICON("desktop")}<span class="mono">${esc(s.os)}</span></span>` : ""}</div>
+        ${s.os ? `<span>${ICON("desktop")}<span class="mono">${esc(s.os)}</span></span>` : ""}
+        ${s.comparison ? tag(s.comparison.result === "upgrade" ? "green" : (upgraded ? "amber" : "gray"), s.comparison.label) : ""}</div>
       <dl class="srv-kv">
         <dt>CPU</dt><dd>${cpu}</dd>
         <dt>${T('内存')}</dt><dd>${esc(s.ram || "-")}</dd>
@@ -81,6 +83,7 @@
       <div class="srv-f"><span class="muted small">${s.monitoring ? T('OVH 监控已开启') : T('OVH 监控未开启')}${s.rack ? T(' · 机柜 ') + esc(s.rack) : ""}</span>
         <span class="srv-links">
           <a class="small" href="${detailUrl}">${ICON("setting")} ${T('管理')}</a>
+          <a class="small" href="${detailUrl}/comparison">${T('配置对比')}</a>
           <a class="small" href="${detailUrl}/network">${ICON("bar-chart")} ${T('流量')}</a>
           ${s.orderId ? `<a class="small mono" href="/ovh/${encodeURIComponent(ep)}/orders/${encodeURIComponent(s.orderId)}" title="${T('OVH 订单进度')}">#${esc(s.orderId)}</a>` : ""}
           ${MANAGER[ep] ? `<a class="small" href="${MANAGER[ep]}${encodeURIComponent(s.name)}" target="_blank" rel="noopener noreferrer">${ICON("link")} ${T('控制台')}</a>` : ""}
@@ -218,7 +221,8 @@
       timer = setTimeout(load, 5000); return;
     }
     for (const e of res.endpoints) {
-      if (e.data && e.fetchedAt !== lastData[e.endpoint]) { render(e); lastData[e.endpoint] = e.fetchedAt; }
+      const revision = `${e.fetchedAt}:${(e.data?.servers?.rows || []).map(s => s.comparison?.result || "").join(",")}`;
+      if (e.data && revision !== lastData[e.endpoint]) { render(e); lastData[e.endpoint] = revision; }
     }
     searchServers();
     searchOrders();

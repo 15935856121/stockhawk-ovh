@@ -759,3 +759,16 @@ pre.log.flt-err .log-ln:not(.is-err){display:none}
 .server-switcher-list a{display:grid;gap:var(--s1);padding:var(--s2);min-height:44px;border-radius:var(--r);color:var(--fg);overflow-wrap:anywhere}
 .server-switcher-list a:hover,.server-switcher-list a[aria-current]{background:var(--hover)}
 .server-switcher-list small{font-size:12.5px;color:var(--muted)}
+.server-measurement-form{display:grid;gap:var(--s3);margin-top:var(--s4)}
+.server-measurement-form button{justify-self:start}
+.server-comparison-table td.wrap{overflow-wrap:anywhere}
+.comparison-mobile-label{display:none}
+@media(max-width:640px){
+  .server-comparison-table,.server-comparison-table tbody,.server-comparison-table tbody tr{display:block;width:100%}
+  .server-comparison-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .server-comparison-table tbody th{display:block;height:auto;padding:var(--s2) var(--s3)}
+  .server-comparison-table tbody td{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--s2);height:auto;white-space:normal;padding:var(--s2) var(--s3)}
+  .server-comparison-table td>span{min-width:0;overflow-wrap:anywhere}
+  .server-comparison-table td .tag{white-space:normal}
+  .comparison-mobile-label{display:block;color:var(--muted)}
+}

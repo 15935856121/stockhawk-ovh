@@ -10,7 +10,7 @@
       <span data-private>{{ server.displayName or server.name }}</span>
       <span class="tag {{ st_cls }}">{{ ic("check-circle" if server.state == "ok" else "warning") }} {{ server.stateCn }}</span>
       {% if server.serviceStatus and server.serviceStatus != 'ok' %}<span class="tag amber">{{ server.serviceStatusCn }}</span>{% endif %}
-      {% if local_lottery %}<span class="tag amber" title="{{ _('实际交付硬件优于目录标称规格') }}">{{ ic("crown-f") }} {{ _("中奖机器") }}</span>{% endif %}
+      {% if comparison %}<a class="tag {{ 'green' if comparison.result == 'upgrade' else ('amber' if comparison.result == 'reported_upgrade' else 'gray') }}" href="{{ request.url_for('server_comparison', endpoint=endpoint, name=server.name) }}">{{ comparison.label }}</a>{% endif %}
     </h1>
     <p>
       <span class="mono" data-private>{{ server.name }}</span><button type="button" class="copybtn" data-copy-private data-copy="{{ server.name }}" title="{{ _('复制服务器名') }}">{{ ic("copy") }}</button>
@@ -21,6 +21,7 @@
     </p>
   </div>
   <div class="row">
+    <a class="btn" href="{{ request.url_for('server_comparison', endpoint=endpoint, name=server.name) }}">{{ _("配置对比") }}</a>
     <a class="btn" href="{{ request.url_for('server_inspection', endpoint=endpoint, name=server.name) }}">{{ _("维护与网络选项") }}</a>
     <a class="btn" href="{{ request.url_for('server_renewal', endpoint=endpoint, name=server.name) }}">{{ _("续费方式") }}</a>
     <a class="btn primary" href="{{ request.url_for('server_network', endpoint=endpoint, name=server.name) }}">{{ ic("bar-chart") }} {{ _("网卡与流量") }}</a>
@@ -48,7 +49,7 @@
   <div class="stat">
     <div class="k">{{ ic("gateway") }} {{ _("公网带宽与主 IP") }}</div>
     <div class="v" style="font-size:19px">{{ server.bandwidthOut or (server.linkSpeed ~ ' Mbps' if server.linkSpeed else '–') }}</div>
-    <div class="d mono">{{ server.ip or '–' }}{% if server.bandwidthIn %} · ↓ {{ server.bandwidthIn }}{% endif %}</div>
+    <div class="d mono"><span data-private>{{ server.ip or '–' }}</span>{% if server.bandwidthIn %} · ↓ {{ server.bandwidthIn }}{% endif %}</div>
   </div>
   <div class="stat">
     <div class="k">{{ ic("clock-circle") }} {{ _("到期与续费") }}</div>
@@ -62,7 +63,7 @@
 
 <section class="card">
   <div class="row between">
-    <h2>{{ ic("hdd") }} {{ _("实际配置与网络详情") }}</h2>
+    <h2>{{ ic("hdd") }} {{ _("OVH 硬件与网络记录") }}</h2>
     {% if server.serverId %}<span class="muted mono small">ID #{{ server.serverId }}</span>{% endif %}
   </div>
   <div class="grid2">

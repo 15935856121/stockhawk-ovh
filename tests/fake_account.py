@@ -199,9 +199,14 @@ class FakeAccountOVH:
         if path == "/me/sshKey":
             return ["fixture-key"]
         if path in ("/services/8801", "/services/8802"):
-            return {"billing": {"renew": {"current": {"mode": "automatic", "period": "P1Y"},
+            return {"resource": {"product": {"description": "Intel Xeon E-2386G"}},
+                    "billing": {"plan": {"invoiceName": "RISE-1", "code": "24rise01-v2"},
+                                "renew": {"current": {"mode": "automatic", "period": "P1Y"},
                                          "capacities": {"mode": ["automatic", "manual"]}},
                                 "lifecycle": {"current": {"pendingActions": []}}}}
+        if path == "/services/8802/options":
+            return [{"billing": {"plan": {"code": "ram-32g-ddr4-2400"}}},
+                    {"billing": {"plan": {"code": "softraid-2x512nvme"}}}]
         if path == "/support/tickets":
             return [] if m == "empty" else [101]
         if path == "/support/tickets/101":

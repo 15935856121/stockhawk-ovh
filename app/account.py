@@ -19,6 +19,7 @@ import ovh.exceptions as oe
 from . import fx as FX
 from . import ordersum as OS
 from . import ovh_engine as E
+from . import specs as S
 from .i18n import T, TDict, get_lang, lang_scope, tr
 
 log = logging.getLogger("account")
@@ -234,7 +235,7 @@ def fetch_orders(c, pool) -> dict:
 
 
 # ---------------------------------------------------------------- servers
-def fetch_server(c, name) -> dict:
+def fetch_server(c, name, *, include_hardware: bool = False) -> dict:
     s = _get(c, f"/dedicated/server/{name}") or {}
     si = _soft(c, f"/dedicated/server/{name}/serviceInfos", {}) or {}
     hw = _soft(c, f"/dedicated/server/{name}/specifications/hardware", {}) or {}
@@ -254,7 +255,7 @@ def fetch_server(c, name) -> dict:
     iam = s.get("iam") or {}
     sup = s.get("supportLevel") or ""
     exp = si.get("expiration")
-    return {"name": s.get("name") or name, "displayName": iam.get("displayName") or s.get("displayName") or "",
+    overview = {"name": s.get("name") or name, "displayName": iam.get("displayName") or s.get("displayName") or "",
             "reverse": s.get("reverse") or "", "state": s.get("state"), "stateCn": SERVER_STATE_CN.get(s.get("state"), s.get("state") or T("未知")),
             "datacenter": s.get("datacenter") or "", "dcLabel": E.dc_label((s.get("datacenter") or "")[:3].lower()) if s.get("datacenter") else "",
             "region": s.get("region") or "", "serverId": s.get("serverId"),
@@ -272,12 +273,20 @@ def fetch_server(c, name) -> dict:
             "engagedUpTo": si.get("engagedUpTo") or "", "contactAdmin": si.get("contactAdmin") or "",
             "serviceStatus": si.get("status"),
             "serviceStatusCn": SERVICE_STATUS_CN.get(si.get("status"), si.get("status") or ""), "renew": renew_cn}
+    if include_hardware:
+        overview.update(serviceId=si.get("serviceId"), hardware=S.actual(hw, s))
+    return overview
 
 
 def _owned_server_path(c, name: str) -> str:
     if name not in (_get(c, "/dedicated/server") or []):
         raise ServerNotFound(name)
     return f"/dedicated/server/{name}"
+
+
+def fetch_server_for_comparison(c, name):
+    _owned_server_path(c, name)
+    return fetch_server(c, name, include_hardware=True)
 
 
 def _debian_templates(result: dict) -> list[str]:

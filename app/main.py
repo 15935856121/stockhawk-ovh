@@ -41,6 +41,7 @@ from . import ovh_views as OV
 from . import service_details as SD
 from . import support as SP
 from . import order_payments as OP
+from . import hardware_compare as HW
 from . import fx as FX
 from . import labels as LB
 from . import pricing as P
@@ -1394,7 +1395,15 @@ async def api_account(request: Request, refresh: int = 0, user: User = Depends(r
         creds = load_creds(user.id, ep)
         if not creds or not all(creds):
             continue
-        out.append(A.cache.get(user.id, ep, creds, refresh=bool(refresh) and limiter.check(f"ar:{user.id}:{ep}", 10, 600)))
+        entry = A.cache.get(user.id, ep, creds, refresh=bool(refresh) and limiter.check(f"ar:{user.id}:{ep}", 10, 600))
+        data = entry["data"] or {}
+        servers = data.get("servers")
+        if servers and servers["rows"]:
+            summaries = HW.comparison_summaries(db, user.id, ep, servers["rows"])
+            if summaries:
+                rows = [{**row, "comparison": summaries.get(row["name"])} for row in servers["rows"]]
+                entry = {**entry, "data": {**data, "servers": {**servers, "rows": rows}}}
+        out.append(entry)
     return {"endpoints": out, "ttl": A.CACHE_TTL, "orderDays": A.ORDER_DAYS, "orderLimit": A.ORDER_LIMIT}
 
 
@@ -1792,16 +1801,64 @@ async def server_detail(endpoint: str, name: str, request: Request, user: User =
     except Exception:
         raise HTTPException(502, T("暂时无法读取服务器详情")) from None
     local_order = None
-    local_lottery = False
+    comparison = {}
     try:
         with SessionLocal() as sdb:
             local_order = sdb.scalar(select(Order).where(Order.user_id == user.id, Order.endpoint == endpoint,
                                                         Order.server_name == name, Order.kind == "order").order_by(Order.id.desc()))
-            if local_order and local_order.spec_json:
-                local_lottery = bool(json.loads(local_order.spec_json).get("lottery"))
+            comparison = HW.comparison_summaries(sdb, user.id, endpoint, [view["server"]]).get(name, {})
     except Exception:
         local_order = None
-    return render(request, "server_detail.html", user, endpoint=endpoint, local_order=local_order, local_lottery=local_lottery, **view)
+    return render(request, "server_detail.html", user, endpoint=endpoint, local_order=local_order,
+                  comparison=comparison, **view)
+
+
+def _confirmed_server_order(db, user, endpoint, name):
+    return db.scalar(select(Order).where(Order.user_id == user.id, Order.endpoint == endpoint, Order.server_name == name,
+                                         Order.kind == "order", Order.ovh_status == "delivered").order_by(Order.id.desc()))
+
+
+@app.get("/servers/{endpoint}/{name}/comparison", response_class=HTMLResponse)
+async def server_comparison(endpoint: str, name: str, request: Request, user: User = Depends(require_user),
+                            db: Session = Depends(get_db)):
+    client = _server_client(user, endpoint, name)
+    if not limiter.check(f"server_comparison:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    server = await _read_service_view(A.fetch_server_for_comparison, client, name)
+    order = _confirmed_server_order(db, user, endpoint, name)
+    purchased = await asyncio.to_thread(HW.purchased_spec, client, server, order)
+    measurement = HW.read_measurement(db, user.id, endpoint, name, server["ip"])
+    actual = measurement.get("hardware") or {}
+    measured = HW.has_hardware(actual)
+    observed = actual if measured else server["hardware"]
+    result, states = HW.compare(purchased, observed, measured)
+    rows = [{"label": HW.FIELDS[field], "purchased": HW.format_field(purchased, field),
+             "registered": HW.format_field(server["hardware"], field), "actual": HW.format_field(actual, field),
+             "state": states[field], "state_label": HW.ROW_STATES[states[field]]} for field in HW.FIELDS]
+    return render(request, "server_comparison.html", user, endpoint=endpoint, server=server, order=order,
+                  purchased=purchased, measurement=measurement, measured=measured, rows=rows, result=result,
+                  label=HW.RESULTS[result], network_rows=HW.network_rows(server, measurement))
+
+
+@app.post("/servers/{endpoint}/{name}/measurements")
+async def save_server_measurement(endpoint: str, name: str, request: Request, user: User = Depends(require_user),
+                                  db: Session = Depends(get_db)):
+    form = await form_csrf(request)
+    client = _server_client(user, endpoint, name)
+    if not limiter.check(f"server_measurement:{user.id}", 10, 60):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    server = await _read_service_view(A.fetch_server_for_comparison, client, name)
+    order = _confirmed_server_order(db, user, endpoint, name)
+    try:
+        network = {k: str(form[k]).strip() for k in ("upload_mbps", "download_mbps", "test_peer") if str(form.get(k) or "").strip()}
+        sample = HW.measurement_from_text(str(form.get("measurement") or ""), server["ip"], network)
+        purchased = await asyncio.to_thread(HW.purchased_spec, client, server, order)
+        HW.save_measurement(db, user.id, endpoint, name, sample, purchased)
+        audit(request, user.id, "server_measurement", f"{endpoint}/{name}")
+        flash(request, T("实测记录已保存。"))
+    except HW.BadMeasurement as exc:
+        flash(request, str(exc), "err")
+    return redirect(f"/servers/{endpoint}/{name}/comparison")
 
 
 @app.post("/servers/{endpoint}/{name}/actions")

@@ -1,0 +1,68 @@
+{% extends "base.html" %}{% from "_macros.html" import ovh_time %}
+{% from "_server_switcher.html" import server_switcher with context %}
+{% block title %}{{ _("配置对比") }} · {{ server.name }}{% endblock %}
+{% block content %}
+<div class="pagehead"><div><h1>{{ _("配置对比") }}</h1><p class="mono wrap"><span data-private>{{ server.name }}</span>{% if server.ip %} · <span data-private>{{ server.ip }}</span>{% endif %}</p></div>
+  <a class="btn" href="{{ request.url_for('server_detail', endpoint=endpoint, name=server.name) }}">{{ _("返回服务器详情") }}</a>
+</div>
+{{ server_switcher(endpoint, server.name, '/comparison') }}
+
+{% set tone = {'upgrade':'green', 'reported_upgrade':'amber', 'different':'amber', 'down':'red', 'same':'gray', 'partial':'gray', 'unknown':'gray'} %}
+{% macro comparison_cell(title, value) -%}
+<td class="wrap"><span class="comparison-mobile-label" aria-hidden="true">{{ title }}</span><span>{{ value }}</span></td>
+{%- endmacro %}
+<section class="card">
+  <div class="row between"><h2>{{ _("硬件对比") }}</h2><span class="tag {{ tone[result] }}">{{ label }}</span></div>
+  <p class="muted small">
+    {% if measured %}{{ _("对比依据为已录入的上机实测。") }}
+    {% else %}{{ _("当前对比依据为 OVH 硬件记录。") }}{% endif %}
+    {% if purchased.source == 'billing' %}{{ _("订购规格来自当前服务账单。") }}
+    {% elif purchased.source == 'order' and order %}<a href="/orders/{{ order.id }}">{{ _("订购规格来自关联订单。") }}</a>
+    {% else %}{{ _("暂无可核对的订购规格。") }}{% endif %}
+  </p>
+  <div class="tablewrap"><table class="t cmp server-comparison-table">
+    <thead><tr><th scope="col">{{ _("项目") }}</th><th scope="col">{{ _("订购规格") }}</th><th scope="col">{{ _("OVH 硬件记录") }}</th><th scope="col">{{ _("上机实测") }}</th><th scope="col">{{ _("对比结果") }}</th></tr></thead>
+    <tbody>{% for row in rows %}<tr>
+      <th scope="row">{{ row.label }}</th>
+      {{ comparison_cell(_("订购规格"), row.purchased) }}
+      {{ comparison_cell(_("OVH 硬件记录"), row.registered) }}
+      {{ comparison_cell(_("上机实测"), row.actual) }}
+      <td><span class="comparison-mobile-label" aria-hidden="true">{{ _("对比结果") }}</span><span><span class="tag {{ tone[row.state] }}">{{ row.state_label }}</span></span></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% if measurement %}<p class="muted small">{{ _("实测时间") }} {{ ovh_time(measurement.captured_at) }}</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>{{ _("公网测速") }}</h2>
+  <div class="tablewrap"><table class="t server-comparison-table">
+    <thead><tr><th scope="col">{{ _("方向") }}</th><th scope="col">{{ _("OVH 登记带宽") }}</th><th scope="col">{{ _("实测吞吐") }}</th></tr></thead>
+    <tbody>
+      {% for row in network_rows %}<tr><th scope="row">{{ row.label }}</th>{{ comparison_cell(_("OVH 登记带宽"), row.registered or '–') }}
+      <td><span class="comparison-mobile-label" aria-hidden="true">{{ _("实测吞吐") }}</span><span>{{ ('%g Mbps'|format(row.measured)) if row.measured is not none else '–' }}{% if row.above %} <span class="tag green">{{ _("本次测速高于登记带宽") }}</span>{% endif %}</span></td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% if measurement.link_mbps or measurement.test_peer %}<p class="muted small">
+    {% if measurement.link_mbps %}{{ _("实测网口") }} {{ '%g Mbps'|format(measurement.link_mbps) }}{% endif %}
+    {% if measurement.link_mbps and measurement.test_peer %} · {% endif %}
+    {% if measurement.test_peer %}{{ _("测速节点") }} {{ measurement.test_peer }}{% endif %}
+  </p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>{{ _("录入上机实测") }}</h2>
+  <p class="muted">{{ _("在这台独服运行采集脚本，将输出的 JSON 粘贴到下方。脚本只读取系统信息。") }}</p>
+  <a class="btn" href="/static/server-probe.py" download>{{ _("下载硬件采集脚本") }}</a>
+  <form method="post" class="server-measurement-form" action="{{ request.url_for('save_server_measurement', endpoint=endpoint, name=server.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="measurement-json">{{ _("实测 JSON") }}</label>
+    <textarea id="measurement-json" class="mono" name="measurement" rows="6" maxlength="24000" required spellcheck="false"></textarea>
+    <div class="grid3">
+      <label>{{ _("实测上行（Mbps，可选）") }}<input name="upload_mbps" type="number" min="0" max="1000000" step="any"></label>
+      <label>{{ _("实测下行（Mbps，可选）") }}<input name="download_mbps" type="number" min="0" max="1000000" step="any"></label>
+      <label>{{ _("测速节点（可选）") }}<input name="test_peer" maxlength="120" autocomplete="off"></label>
+    </div>
+    <button class="primary">{{ _("保存实测") }}</button>
+  </form>
+</section>
+{% endblock %}

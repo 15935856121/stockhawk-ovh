@@ -104,6 +104,7 @@
       <button type="button" class="pill" data-srv-filter="ok">{{ _("正常") }}</button>
       <button type="button" class="pill" data-srv-filter="soon">{{ _("即将到期") }}</button>
       <button type="button" class="pill" data-srv-filter="err">{{ _("异常") }}</button>
+      <button type="button" class="pill" data-srv-filter="upgrade">{{ _("升级记录") }}</button>
     </div>
     <label for="serverSearch" class="vh">{{ _("查找服务器") }}</label>
     <input id="serverSearch" type="search" autocomplete="off" placeholder="{{ _('查找服务器名、IP、型号或机房…') }}">
@@ -161,6 +162,6 @@ refresh(); widget(); setInterval(refresh, 5000); setInterval(widget, 10000);
 {% if account_eps %}<script nonce="{{ csp_nonce }}">
 window.ACCT = {appOrders: {}, guide: {{ guide|tojson }}, tz: {{ TZNAME|tojson }}, want: ["servers"]};
 </script>
-<script nonce="{{ csp_nonce }}" src="/static/account.js?v=12"></script>{% endif %}
+<script nonce="{{ csp_nonce }}" src="/static/account.js?v=13"></script>{% endif %}
 <script nonce="{{ csp_nonce }}" src="/static/dcmap.js?v=2"></script>
 {% endblock %}

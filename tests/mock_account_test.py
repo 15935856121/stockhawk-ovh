@@ -1,15 +1,19 @@
 """python tests/mock_account_test.py  - account view (orders + servers) against the fake OVH API, incl. 403."""
 import asyncio
+import datetime as dt
+import json
 import os
 import re
 import sys
+import tempfile
 import time
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("SECRET_KEY", "x" * 40)
 os.environ["DEFAULT_LANG"] = "zh"
-os.environ.setdefault("DATA_DIR", "/tmp/ovh-acct-test")
+TEST_DATA = tempfile.TemporaryDirectory(prefix="stockhawk-account-test-")
+os.environ["DATA_DIR"] = TEST_DATA.name
 os.makedirs(os.environ["DATA_DIR"], exist_ok=True)
 
 from app import account as A  # noqa: E402
@@ -182,9 +186,12 @@ with lang_scope("en"):
 
 def test_view_routes():
     from fastapi.testclient import TestClient
+    from app.db import auto_migrate, SessionLocal
+    from app.hardware_compare import read_measurement
     from app.main import LANG_COOKIE, app, require_user
     from app.models import User
 
+    auto_migrate()
     client = TestClient(app, cookies={LANG_COOKIE: "en"})
     check(client.get("/ovh", follow_redirects=False).status_code == 303, "web: OVH account requires login")
     check(client.get("/api/server-directory").status_code == 401, "web: server directory requires login")
@@ -250,6 +257,23 @@ def test_view_routes():
                                data={"csrf": token, "mode": "manual", "confirm": "yes", "current_mode": "automatic", "current_period": "P1Y"})
         check(response.status_code == 303 and FakeViews.writes[-1] == ("/services/8801", {"renew": {"mode": "manual", "period": "P1Y"}}),
               "web: renewal switch preserves the exact existing period")
+        server = "/servers/ovh-eu/ns3141592.ip-203-0-113.eu"
+        page = client.get(server + "/comparison")
+        check(page.status_code == 200 and "current service billing record" in page.text and "Switch dedicated server" in page.text,
+              "web: dedicated hardware comparison uses the billed options and retains server navigation")
+        payload = {"captured_at": dt.datetime.now(dt.timezone.utc).isoformat(), "addresses": ["203.0.113.19"], "ram_bytes": 64 * 2**30,
+                   "cpu": {"model": "Intel Xeon E-2386G", "cores": 6, "threads": 12},
+                   "disks": [{"kind": "nvme", "bytes": 512110190592}] * 2}
+        client.post(server + "/measurements", data={"csrf": token, "measurement": json.dumps(payload)}, headers=headers, follow_redirects=False)
+        with SessionLocal() as db:
+            check(not read_measurement(db, 2, "ovh-eu", "ns3141592.ip-203-0-113.eu"), "web: mismatched measurement IP is not saved")
+        payload["addresses"] = ["203.0.113.18"]
+        response = client.post(server + "/measurements", data={"csrf": token, "measurement": json.dumps(payload), "download_mbps": "9200"},
+                               headers=headers, follow_redirects=False)
+        check(response.status_code == 303 and response.headers["location"] == server + "/comparison", "web: successful hardware import returns to the same machine")
+        page = client.get(server + "/comparison")
+        check("Measured upgrade" in page.text and "9200 Mbps" in page.text and "exceeded the recorded bandwidth" in page.text,
+              "web: real upgrades and network samples have distinct measured results")
     app.dependency_overrides.pop(require_user)
 
 
