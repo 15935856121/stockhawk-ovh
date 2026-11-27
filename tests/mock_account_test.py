@@ -187,6 +187,7 @@ def test_view_routes():
 
     client = TestClient(app, cookies={LANG_COOKIE: "en"})
     check(client.get("/ovh", follow_redirects=False).status_code == 303, "web: OVH account requires login")
+    check(client.get("/api/server-directory").status_code == 401, "web: server directory requires login")
     app.dependency_overrides[require_user] = lambda: User(id=2, username="demo", is_admin=False)
     with patch("app.main.account_ctx", return_value=(["ovh-eu"], {})), \
             patch("app.worker.load_creds", return_value=CREDS), patch("app.main.audit"), \
@@ -208,6 +209,9 @@ def test_view_routes():
         ):
             page = client.get(url)
             check(page.status_code == 200 and marker in page.text, f"web: {url}")
+        directory = client.get("/api/server-directory").json()
+        check(len(directory["rows"]) == 2 and all(row["endpoint"] == "ovh-eu" for row in directory["rows"]),
+              "web: switcher only lists the selected user's owned dedicated servers")
         check(client.get("/servers/ovh-eu/ns3141592.ip-203-0-113.eu/network?period=invalid").status_code == 400,
               "web: rejects an unsupported traffic range")
         check(client.get("/ovh/ovh-eu/orders/9999").status_code == 404, "web: unknown order gives 404")

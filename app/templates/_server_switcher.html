@@ -1,0 +1,13 @@
+{% macro server_switcher(endpoint, name, suffix='') %}
+<details class="server-switcher" data-server-switcher data-endpoint="{{ endpoint }}" data-server="{{ name }}" data-suffix="{{ suffix }}">
+  <summary class="btn">{{ _("切换独服") }}</summary>
+  <div class="server-switcher-body">
+    <label for="server-switch-search">{{ _("查找服务器") }}</label>
+    <input id="server-switch-search" type="search" autocomplete="off" placeholder="{{ _('查找服务器名、IP、型号或机房…') }}">
+    <p class="muted small" data-switch-status role="status"></p>
+    <button class="btn sm" data-switch-retry type="button" hidden>{{ _("重试") }}</button>
+    <ul class="server-switcher-list" data-switch-results></ul>
+  </div>
+</details>
+<script nonce="{{ csp_nonce }}" src="/static/server-switcher.js?v=1" defer></script>
+{% endmacro %}

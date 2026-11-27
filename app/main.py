@@ -1568,6 +1568,26 @@ async def support_action(endpoint: str, ticket_id: int, request: Request, user: 
 
 
 # ---------------------------------------------------------------- dedicated servers
+@app.get("/api/server-directory")
+async def api_server_directory(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    if not limiter.check(f"server_directory:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    endpoints, _ = account_ctx(db, user)
+
+    async def entries(endpoint):
+        rows = A.cache.server_directory(user.id, endpoint)
+        if rows is None:
+            try:
+                client = _ovh_account_client(user, endpoint)
+                rows = await asyncio.to_thread(A.fetch_server_directory, client)
+            except Exception:
+                return [], endpoint
+        return [{**row, "endpoint": endpoint} for row in rows], None
+
+    data = await asyncio.gather(*(entries(endpoint) for endpoint in endpoints))
+    return {"rows": [row for rows, _ in data for row in rows], "failed": [endpoint for _, endpoint in data if endpoint]}
+
+
 def _server_client(user: User, endpoint: str, name: str):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", name):
         raise HTTPException(404)

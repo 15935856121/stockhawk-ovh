@@ -401,6 +401,25 @@ def fetch_servers(c, pool) -> dict:
     return {"total": len(names), "shown": len(rows), "rows": rows}
 
 
+def server_directory_entry(row: dict) -> dict:
+    return {"name": row["name"], "ip": row.get("ip") or "", "displayName": row.get("displayName") or "",
+            "datacenter": row.get("datacenter") or "", "model": row.get("model") or row.get("commercialRange") or ""}
+
+
+def fetch_server_directory(c) -> list[dict]:
+    """List owned machines and only the metadata needed to switch between them."""
+    names = sorted(_get(c, "/dedicated/server") or [])
+
+    def entry(name):
+        row = _soft(c, f"/dedicated/server/{name}", {}) or {}
+        display = (row.get("iam") or {}).get("displayName") or row.get("displayName")
+        return server_directory_entry({**row, "name": name, "displayName": display})
+
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        entries = list(pool.map(entry, names[:SERVER_LIMIT]))
+    return entries + [server_directory_entry({"name": name}) for name in names[SERVER_LIMIT:]]
+
+
 def fetch_account(endpoint: str, creds: tuple[str, str, str]) -> dict:
     """One endpoint, both sections. Each section fails independently (denied / error)."""
     t0 = time.time()
@@ -444,6 +463,15 @@ def fetch_account(endpoint: str, creds: tuple[str, str, str]) -> dict:
 class AccountCache:
     def __init__(self):
         self.s: dict[tuple[int, str], dict] = {}
+
+    def server_directory(self, user_id: int, endpoint: str) -> list[dict] | None:
+        for (uid, ep, _), cached in self.s.items():
+            if (uid, ep) != (user_id, endpoint) or time.time() - cached["ts"] > CACHE_TTL:
+                continue
+            servers = (cached["data"] or {}).get("servers")
+            if servers and servers["shown"] == servers["total"]:
+                return [server_directory_entry(row) for row in servers["rows"]]
+        return None
 
     def get(self, user_id: int, endpoint: str, creds, refresh: bool = False) -> dict:
         """Return the cached entry immediately; start a background fetch when missing, stale or refreshed."""

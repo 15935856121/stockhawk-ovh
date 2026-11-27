@@ -1,9 +1,11 @@
 {% extends "base.html" %}{% from "_macros.html" import ovh_problem %}
+{% from "_server_switcher.html" import server_switcher with context %}
 {% block title %}{{ _("续费方式") }}{% endblock %}
 {% block content %}
 <div class="pagehead"><div><h1>{{ _("续费方式") }}</h1><p class="mono wrap"><span data-private>{{ service_name }}</span> · {{ endpoint }}</p></div>
   <a class="btn" href="/{{ kind }}/{{ endpoint }}/{{ service_name }}">{{ _("返回服务器详情") }}</a>
 </div>
+{% if kind == 'servers' %}{{ server_switcher(endpoint, service_name, '/renewal') }}{% endif %}
 <section class="card">
   {% if renewal.error %}<p>{{ ovh_problem(renewal.error) }}</p>{% else %}
   <dl class="kv">

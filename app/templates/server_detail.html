@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% from "_macros.html" import ic %}
+{% from "_server_switcher.html" import server_switcher with context %}
 {% block title %}{{ server.displayName or server.name }}{% endblock %}
 {% block content %}
 {% set st_cls = {'ok': 'green', 'error': 'red', 'hacked': 'red', 'hackedBlocked': 'red'}.get(server.state, 'amber') %}
@@ -32,6 +33,7 @@
   </div>
 </div>
 
+{{ server_switcher(endpoint, server.name) }}
 <div class="stats">
   <div class="stat">
     <div class="k">{{ ic("safety-certificate") }} {{ _("运行与监控") }}</div>
