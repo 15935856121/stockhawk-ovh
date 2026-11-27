@@ -153,7 +153,7 @@ with TestClient(app, base_url=B) as c:
     check("[track] user paid in OVH -> 付款通知 once", cats() == ["paid"] and "≈ ¥" in hooks("paid")[0]["text"], cats())
     FakeFlow.status[ORDER_ID] = "delivered"; FakeFlow.servers[ORDER_ID] = "ns1.selfcheck.example"; SENT.clear(); T.check_order(oid_row)
     dv = hooks("delivered")
-    check("[track] delivered -> 交付通知 with actual vs official + lottery", dv and "实际配置" in dv[0]["text"] and "官方配置" in dv[0]["text"] and "恭喜中奖" in dv[0]["text"], dv)
+    check("[track] delivered -> 交付通知 identifies OVH hardware and upgrades", dv and "OVH 硬件记录" in dv[0]["text"] and "官方配置" in dv[0]["text"] and "OVH 记录显示升级" in dv[0]["text"], dv)
     SENT.clear(); T.check_order(oid_row)
     check("[track] no duplicate notifications", not SENT, cats())
     FakeFlow.status[PAY_ID] = "delivered"; FakeFlow.servers[PAY_ID] = "ns2.selfcheck.example"; SENT.clear(); T.check_order(RESULTS["pay"])
@@ -163,9 +163,9 @@ with TestClient(app, base_url=B) as c:
     # ---- 5. order history + detail pages
     h = c.get("/orders").text
     check("[history] both orders listed with status labels", ORDER_ID in h and PAY_ID in h and "已交付" in h, "")
-    check("[history] lottery tag + CNY under amounts", "中奖" in h and "≈ ¥" in h)
+    check("[history] OVH upgrade source + CNY under amounts", "OVH 记录显示升级" in h and "≈ ¥" in h)
     d = c.get(f"/orders/{oid_row}").text
-    check("[detail] lottery banner + comparison table", "恭喜中奖" in d and "实际交付" in d and "64 GB" in d)
+    check("[detail] OVH upgrade source and hardware comparison", "OVH 记录显示升级" in d and "OVH 硬件记录" in d and "64 GB" in d)
     check("[detail] amount with CNY + payment mode", "≈ ¥" in d and "只下单不付款" in d)
     # ---- 6. live log + running strip APIs
     lg = c.get(f"/api/tasks/{RESULTS['pay'] and tid}/logs").json()

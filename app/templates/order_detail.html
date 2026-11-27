@@ -15,12 +15,12 @@
   </div>
 </div>
 
-{% if spec and spec.lottery %}
+{% if hardware_result == 'reported_upgrade' %}
 <div class="lottery">
   <div class="lottery-ic">{{ ic("crown-f") }}</div>
-  <div><b>{{ _("恭喜中奖！这台机器的实际配置比官方配置更好") }}</b>
-    <ul>{% for u in spec.upgrades %}<li>{{ u }}</li>{% endfor %}</ul>
-    <span class="muted small">{{ _("OVH 偶尔会用更高配置的库存交付同一型号，俗称「开奖」。以上为交付硬件与官网目录规格的对比。") }}</span></div>
+  <div><b>{{ _("OVH 记录显示升级") }}</b>
+    {% if spec and spec.server %}<a href="{{ request.url_for('server_comparison', endpoint=order_endpoint or 'ovh-eu', name=spec.server) }}">{{ _("查看对比和上机实测") }}</a>{% endif %}
+  </div>
 </div>
 {% endif %}
 
@@ -40,19 +40,22 @@
 {% endif %}
 
 <div class="card">
-  <h2>{{ ic("cloud-server") }} {{ _("配置对比") }} <span class="muted small">{{ _("官方目录规格 vs 实际交付硬件") }}</span></h2>
+  <div class="row between"><h2>{{ ic("cloud-server") }} {{ _("配置对比") }}</h2>
+    {% if spec and spec.server %}<a class="btn sm" href="{{ request.url_for('server_comparison', endpoint=order_endpoint or 'ovh-eu', name=spec.server) }}">{{ _("查看对比和上机实测") }}</a>{% endif %}
+  </div>
+  {% macro comparison_tag(field) %}{% if act %}<span class="tag {{ {'upgrade':'amber','down':'red','different':'amber'}.get(hardware_states[field], 'gray') }}">{{ hardware_labels[hardware_states[field]] }}</span>{% endif %}{% endmacro %}
   {% if official or act %}
   <div class="tablewrap"><table class="t cmp">
-    <thead><tr><th></th><th>{{ _("官方配置") }}</th><th>{{ _("实际交付") }}</th><th></th></tr></thead>
+    <thead><tr><th>{{ _("项目") }}</th><th>{{ _("官方配置") }}</th><th>{{ _("OVH 硬件记录") }}</th><th>{{ _("对比结果") }}</th></tr></thead>
     <tbody>
       {% set oc = official.cpu if official else {} %}{% set ac = act.cpu if act else {} %}
       <tr><td class="muted">CPU</td><td>{{ oc.model or "-" }}{% if oc.frequency %} <span class="muted small">{{ oc.frequency }} GHz{% if oc.boost %} / {{ oc.boost }} GHz{% endif %}</span>{% endif %}</td><td>{{ ac.model or _("待交付") }}</td>
-        <td>{% if act and spec.upgrades|select("search", "^CPU")|list %}<span class="tag green">{{ ic("arrow-up") }} {{ _("升级") }}</span>{% elif act and spec.downgrades|select("search", "^CPU")|list %}<span class="tag amber">{{ _("不同") }}</span>{% elif act %}<span class="tag gray">{{ _("一致") }}</span>{% endif %}</td></tr>
+        <td>{{ comparison_tag('cpu') }}</td></tr>
       <tr><td class="muted">{{ _("核心 / 线程") }}</td><td>{{ oc.cores or "-" }} / {{ oc.threads or "-" }}</td><td>{% if act %}{{ ac.cores or "-" }} / {{ ac.threads or "-" }}{% else %}-{% endif %}</td><td></td></tr>
       <tr><td class="muted">{{ _("内存") }}</td><td>{{ "%g GB"|format(official.ramGb) if official and official.ramGb else "-" }}</td><td>{{ "%g GB"|format(act.ramGb) if act and act.ramGb else (_("待交付") if not act else "-") }}</td>
-        <td>{% if act and spec.upgrades|select("search", _("^内存"))|list %}<span class="tag green">{{ ic("arrow-up") }} {{ _("升级") }}</span>{% elif act and spec.downgrades|select("search", _("^内存"))|list %}<span class="tag amber">{{ _("偏少") }}</span>{% elif act %}<span class="tag gray">{{ _("一致") }}</span>{% endif %}</td></tr>
+        <td>{{ comparison_tag('ram') }}</td></tr>
       <tr><td class="muted">{{ _("硬盘") }}</td><td>{{ disks(official) if official else "-" }}{% if official and official.raid %} <span class="muted small">{{ official.raid }}</span>{% endif %}</td><td>{{ disks(act) if act else _("待交付") }}</td>
-        <td>{% if act and spec.upgrades|select("search", _("^硬盘"))|list %}<span class="tag green">{{ ic("arrow-up") }} {{ _("升级") }}</span>{% elif act and spec.downgrades|select("search", _("^硬盘"))|list %}<span class="tag amber">{{ _("不同") }}</span>{% elif act %}<span class="tag gray">{{ _("一致") }}</span>{% endif %}</td></tr>
+        <td>{{ comparison_tag('disk') }}</td></tr>
       {% if spec and spec.publicBandwidth and (spec.publicBandwidth.bandwidthOut or spec.publicBandwidth.bandwidthIn) %}
       <tr><td class="muted">{{ _("公网带宽") }}</td><td>{{ bw_label(task.bandwidth) if task and task.bandwidth else _("目录默认") }}</td><td>↑ {{ spec.publicBandwidth.bandwidthOut or '–' }} · ↓ {{ spec.publicBandwidth.bandwidthIn or '–' }}</td><td></td></tr>
       {% endif %}
@@ -62,7 +65,7 @@
       {% if oc.score %}<tr><td class="muted">{{ _("CPU 跑分") }}</td><td>{{ oc.score }}</td><td class="muted small">{{ _("按目录同型号 CPU 跑分比较") }}</td><td></td></tr>{% endif %}
     </tbody></table></div>
   {% if official and official.note %}<p class="muted small" style="margin:10px 0 0">{{ ic("info-circle") }} {{ official.note }}</p>{% endif %}
-  {% if not act %}<p class="muted small" style="margin:10px 0 0">{% if o.kind != "order" %}{{ _("预览记录没有实际交付的机器。") }}{% elif o.delivered_at %}{{ _("已交付，但没有找到对应的服务器（可能缺少 GET /dedicated/server 权限，请到「控制台 → 我的服务器」按提示重新授权后点「立即检查」）。") }}{% else %}{{ _("交付后自动读取服务器的实际硬件并对比；如抽到更高配置会通知你。") }}{% endif %}</p>{% endif %}
+  {% if not act %}<p class="muted small" style="margin:10px 0 0">{% if o.kind != "order" %}{{ _("预览记录没有实际交付的机器。") }}{% elif o.delivered_at %}{{ _("已交付，但没有找到对应的服务器（可能缺少 GET /dedicated/server 权限，请到「控制台 → 我的服务器」按提示重新授权后点「立即检查」）。") }}{% else %}{{ _("交付后会对比 OVH 硬件记录，并在记录显示升级时提醒。") }}{% endif %}</p>{% endif %}
   {% else %}<div class="empty">{{ ic("cloud-server") }}{{ _("目录中找不到该型号的官方规格") }}</div>{% endif %}
 </div>
 

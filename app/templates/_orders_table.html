@@ -21,7 +21,7 @@
   </td>
   <td class="small">{% if o.kind == "order" %}
       {% if o.track_state == "cancelled" %}<span class="tag gray">{{ _("已取消") }}</span>
-      {% elif o.delivered_at %}<span class="tag green">{{ ic("check-circle") }} {{ _("已交付") }}</span>{% if is_lottery %} <span class="tag amber" title="{{ _("实际配置优于官方") }}">{{ ic("crown-f") }} {{ _("中奖") }}</span>{% endif %}
+      {% elif o.delivered_at %}<span class="tag green">{{ ic("check-circle") }} {{ _("已交付") }}</span>{% if is_lottery %} <span class="tag amber">{{ ic("crown-f") }} {{ _("OVH 记录显示升级") }}</span>{% endif %}
       {% elif o.paid_at %}<span class="tag cyan">{{ _("已付款 · 交付中") }}</span>
       {% else %}<span class="tag amber">{{ _("待付款") }}</span>{% endif %}
     {% elif o.kind == "pending" %}<span class="tag amber">{{ _("需人工确认") }}</span>{% else %}<span class="muted">{{ _("预览成功") if o.status == "dry-run" else o.status }}</span>{% endif %}</td>

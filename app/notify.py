@@ -26,7 +26,7 @@ CATEGORIES = TDict({"stock": "有货通知", "order": "提交订单通知", "pai
 CATEGORY_HELP = TDict({"stock": "任务匹配到库存时（同一型号默认 10 分钟内只提醒一次）",
                  "order": "订单提交成功：订单号、金额、付款链接；只下单不付款模式也会提醒去付款",
                  "paid": "订单付款成功（自动扣款或你在 OVH 手动付款后检测到）",
-                 "delivered": "服务器交付完成：实际配置对比官方配置，抽到升级配置会恭喜你",
+                 "delivered": "交付完成时发送订购规格与 OVH 硬件记录",
                  "system": "结账结果不确定、密钥失效、任务完成或出错"})
 EVENT_CATEGORY = {"STOCK_FOUND": "stock", "PREVIEW_OK": "stock",
                   "ORDER_PLACED": "order", "ORDER_UNPAID": "order", "ORDER_OVER_CAP": "order",
@@ -258,9 +258,9 @@ SAMPLES = TDict({
               "https://www.ovh.com/manager/#/billing/orders"),
     "paid": ("订单 #231890455 已付款", ["RISE-1 法国 GRA", "OVH 状态：交付中", "（这是一条测试消息）"], None),
     "delivered": ("服务器已交付 ns3141592.ip-203-0-113.eu", ["RISE-1 法国 GRA · 订单 #231890455",
-                                                          "实际配置：Intel Xeon-E 2386G 6C/12T · 64 GB · 2×512 GB NVMe",
+                                                          "OVH 硬件记录：Intel Xeon-E 2386G 6C/12T · 64 GB · 2×512 GB NVMe",
                                                           "官方配置：Intel Xeon-E 2386G 6C/12T · 32 GB · 2×512 GB NVMe",
-                                                          "恭喜中奖！内存 32 GB → 64 GB", "（这是一条测试消息）"], None),
+                                                          "OVH 记录显示升级", "内存 32 GB → 64 GB", "（这是一条测试消息）"], None),
     "system": ("任务 #3 已完成", ["已达到最大下单数 1，任务结束", "（这是一条测试消息）"], None),
 })
 

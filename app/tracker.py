@@ -200,7 +200,7 @@ def _check_order(order_id: int) -> dict:
                 lines = [x for x in (label, T("{0} · 订单 #{1}", desc, o.order_id), money_line(o)) if x]
                 title = T("服务器已交付 {0}", spec['server']) if spec else T("订单 #{0} 已交付", o.order_id)
                 if spec:
-                    lines += [T("实际配置：{0}", spec['actual']['text'])]
+                    lines += [T("OVH 硬件记录：{0}", spec['actual']['text'])]
                     bandwidth = spec.get("publicBandwidth") or {}
                     upload, download = bandwidth.get("bandwidthOut"), bandwidth.get("bandwidthIn")
                     if upload or download:
@@ -210,9 +210,9 @@ def _check_order(order_id: int) -> dict:
                     if spec.get("ip"):
                         lines += [T("IP：{0}", spec['ip'])]
                     if spec["lottery"]:
-                        lines += [T("恭喜中奖！实际配置比官方更好："), *("  · " + u for u in spec["upgrades"])]
+                        lines += [T("OVH 记录显示升级"), *("  · " + u for u in spec["upgrades"])]
                 elif res.get("no_server_right"):
-                    lines += [T("当前密钥没有查看服务器的权限，无法对比实际配置（到「订单记录」页按提示重新授权）")]
+                    lines += [T("当前密钥没有查看服务器的权限，请在「订单记录」按提示重新授权。")]
                 notify_send(o.user_id, "DELIVERED", ljoin("\n", lines), title=title, data={"orderId": o.order_id, "spec": spec})
                 res["notified_delivered"] = True
             res["delivered"] = True

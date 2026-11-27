@@ -1359,8 +1359,11 @@ def order_detail(oid: int, request: Request, user: User = Depends(require_user),
         except Exception:
             official = None
     task = db.get(Task, o.task_id) if o.task_id else None
+    reference = official if official and not official.get("note") else None
+    hardware_result, hardware_states = HW.compare(reference, spec.get("actual") if spec else None)
     return render(request, "order_detail.html", user, o=o, spec=spec, official=official, detail=detail, task=task,
                   OVH_STATUS_CN=A.ORDER_STATUS_CN, attempt_stages=E.ATTEMPT_STAGES,
+                  hardware_result=hardware_result, hardware_states=hardware_states, hardware_labels=HW.ROW_STATES,
                   order_endpoint=o.endpoint or (task.endpoint if task else ""))
 
 
