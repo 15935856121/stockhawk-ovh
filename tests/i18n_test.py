@@ -87,6 +87,10 @@ def main():
         pg.wait_for_load_state()
         for path in pages(pg):
             scan(pg, path, "[en]")
+        pg.set_viewport_size({"width": 390, "height": 844})
+        pg.goto(B + "/admin")
+        ok("mobile system page fits the viewport", pg.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        pg.set_viewport_size({"width": 1360, "height": 900})
         # a running task writes its live log in the panel language
         pg.goto(B + "/tasks/4")
         if pg.locator("form[action='/tasks/4/start'] button").count():
