@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% from "_macros.html" import ovh_problem, ovh_time %}
+{% block title %}{{ _("客服工单") }} #{{ ticket_id }}{% endblock %}
+{% block content %}
+<div class="pagehead"><div><h1 class="wrap">{{ ticket.subject if ticket else _('客服工单') }}</h1><p>{{ endpoint }} · #{{ ticket.ticketNumber if ticket and ticket.ticketNumber else ticket_id }}{% if ticket and ticket.state %} · {{ ticket.state }}{% endif %}</p></div>
+  <a class="btn" href="{{ request.url_for('support_index', endpoint=endpoint) }}">{{ _("客服工单") }}</a>
+</div>
+{% if error %}<section class="card"><p>{{ ovh_problem(error) }}</p></section>{% else %}
+<section class="card"><h2>{{ _("工单对话") }}</h2>
+  {% if history_error %}<p class="muted">{{ ovh_problem(history_error) }}</p>{% endif %}
+  {% for message in messages %}<article><p class="small muted">{{ _("我方") if message['from'] == 'customer' else _("OVH 客服") }} · {{ ovh_time(message.creationDate) }}</p><div class="ovh-message">{{ message.body }}</div></article>
+  {% else %}{% if not history_error %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}{% endfor %}
+</section>
+<section class="card">
+  {% set closed = ticket.state == 'closed' %}
+  <h2>{{ _("重开工单") if closed else _("回复工单") }}</h2>
+  <form method="post" action="{{ request.url_for('support_action', endpoint=endpoint, ticket_id=ticket_id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="ticket-reply">{{ _("重开理由") if closed else _("回复正文") }}</label><textarea id="ticket-reply" name="body" maxlength="8000" rows="5" required></textarea>
+    <button class="primary" name="action" value="{{ 'reopen' if closed else 'reply' }}">{{ _("重开工单") if closed else _("发送回复") }}</button>
+  </form>
+  {% if not closed and ticket.canBeClosed %}<form method="post" action="{{ request.url_for('support_action', endpoint=endpoint, ticket_id=ticket_id) }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button name="action" value="close" data-confirm="{{ _('确认关闭这张工单？') }}">{{ _("关闭工单") }}</button>
+  </form>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

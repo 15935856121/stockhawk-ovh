@@ -37,6 +37,8 @@ from .security import SESSION_SECRET, USERNAME_RE, check_password, csrf_ok, dec,
 from .worker import manager
 from . import account as A
 from . import ovh_views as OV
+from . import service_details as SD
+from . import support as SP
 from . import fx as FX
 from . import labels as LB
 from . import pricing as P
@@ -1449,11 +1451,137 @@ async def ovh_order(endpoint: str, order_id: int, request: Request, user: User =
     return render(request, "ovh_order.html", user, endpoint=endpoint, order_id=order_id, local_order=local_order, **view)
 
 
+@app.get("/ovh/{endpoint}/support", response_class=HTMLResponse)
+async def support_index(endpoint: str, request: Request, page: int = 1, status: str = "", q: str = "",
+                        user: User = Depends(require_user)):
+    c = _ovh_account_client(user, endpoint)
+    if not 1 <= page <= 100 or status not in ("", "open", "closed") or len(q) > 160:
+        raise HTTPException(400)
+    if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    view = await asyncio.to_thread(SP.list_tickets, c, page, status, q.strip())
+    return render(request, "support_tickets.html", user, endpoint=endpoint, page=page, status=status, q=q,
+                  categories=SP.CATEGORIES, products=SP.PRODUCTS, **view)
+
+
+@app.get("/ovh/{endpoint}/support/{ticket_id}", response_class=HTMLResponse)
+async def support_detail(endpoint: str, ticket_id: int, request: Request, user: User = Depends(require_user)):
+    c = _ovh_account_client(user, endpoint)
+    if ticket_id <= 0:
+        raise HTTPException(404)
+    if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    view = await asyncio.to_thread(SP.ticket_detail, c, ticket_id)
+    if view.get("error") == "unavailable":
+        raise HTTPException(404)
+    return render(request, "support_ticket.html", user, endpoint=endpoint, ticket_id=ticket_id, **view)
+
+
+@app.post("/ovh/{endpoint}/support")
+async def support_create(endpoint: str, request: Request, user: User = Depends(require_user)):
+    form = await form_csrf(request)
+    c = _ovh_account_client(user, endpoint)
+    target = f"/ovh/{endpoint}/support"
+    if not limiter.check(f"support_write:{user.id}", 2, 60):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    try:
+        ticket = await asyncio.to_thread(SP.create_ticket, c, *(str(form.get(k) or "").strip()
+                                        for k in ("subject", "body", "category", "product", "service_name")))
+        audit(request, user.id, "support_create", f"{endpoint} #{ticket or ''}")
+        flash(request, T("已提交 OVH 工单。"))
+        return redirect(f"{target}/{ticket}" if ticket else target)
+    except SP.InvalidTicket as exc:
+        flash(request, str(exc), "err")
+    except A.Denied:
+        flash(request, T("当前 OVH 密钥缺少工单写入权限。"), "err")
+    except Exception:
+        flash(request, T("OVH 未确认工单操作结果，请先刷新核对。"), "err")
+    return redirect(target)
+
+
+@app.post("/ovh/{endpoint}/support/{ticket_id}")
+async def support_action(endpoint: str, ticket_id: int, request: Request, user: User = Depends(require_user)):
+    form = await form_csrf(request)
+    c = _ovh_account_client(user, endpoint)
+    if ticket_id <= 0:
+        raise HTTPException(404)
+    if not limiter.check(f"support_write:{user.id}", 2, 60):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    action = str(form.get("action") or "")
+    try:
+        await asyncio.to_thread(SP.change_ticket, c, ticket_id, action, str(form.get("body") or "").strip())
+        audit(request, user.id, "support_" + action, f"{endpoint} #{ticket_id}")
+        flash(request, T("已提交 OVH 工单操作。"))
+    except SP.InvalidTicket as exc:
+        flash(request, str(exc), "err")
+    except A.Denied:
+        flash(request, T("当前 OVH 密钥缺少工单写入权限。"), "err")
+    except Exception:
+        flash(request, T("OVH 未确认工单操作结果，请先刷新核对。"), "err")
+    return redirect(f"/ovh/{endpoint}/support/{ticket_id}")
+
+
 # ---------------------------------------------------------------- dedicated servers
 def _server_client(user: User, endpoint: str, name: str):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", name):
         raise HTTPException(404)
     return _ovh_account_client(user, endpoint)
+
+
+async def _read_service_view(fn, client, *args):
+    try:
+        return await asyncio.to_thread(fn, client, *args)
+    except A.ServerNotFound:
+        raise HTTPException(404) from None
+    except A.Denied:
+        raise HTTPException(403, T("OVH 密钥缺少服务器读取权限")) from None
+    except Exception:
+        raise HTTPException(502, T("暂时无法读取服务器详情")) from None
+
+
+@app.get("/servers/{endpoint}/{name}/inspection", response_class=HTMLResponse)
+async def server_inspection(endpoint: str, name: str, request: Request, section: str = "maintenance",
+                            user: User = Depends(require_user)):
+    c = _server_client(user, endpoint, name)
+    if section not in SD.SERVER_SECTIONS:
+        raise HTTPException(404)
+    if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    cards = await _read_service_view(SD.server_inspection, c, name, section)
+    return render(request, "server_inspection.html", user, endpoint=endpoint, service_name=name, section=section,
+                  sections=SD.SERVER_SECTIONS, panels=cards)
+
+
+@app.get("/vps/{endpoint}/{name}", response_class=HTMLResponse)
+async def vps_detail(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
+    c = _server_client(user, endpoint, name)
+    if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    view = await _read_service_view(SD.vps_detail, c, name)
+    return render(request, "vps_detail.html", user, endpoint=endpoint, vps_actions=SD.VPS_ACTIONS, **view)
+
+
+@app.post("/vps/{endpoint}/{name}")
+async def vps_action(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
+    form = await form_csrf(request)
+    c = _server_client(user, endpoint, name)
+    action = str(form.get("action") or "")
+    desc = str(form.get("description") or "").strip()
+    if action not in SD.VPS_ACTIONS or len(desc) > 160:
+        raise HTTPException(400)
+    if not limiter.check(f"server_action:{user.id}:{endpoint}:{name}", 3, 60):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    try:
+        task_id = await asyncio.to_thread(SD.request_vps_action, c, name, action, desc)
+        audit(request, user.id, "vps_" + action, f"{endpoint}/{name} task={task_id}")
+        flash(request, T("已提交 VPS 操作。"))
+    except A.ServerNotFound:
+        raise HTTPException(404) from None
+    except A.Denied:
+        flash(request, T("OVH 密钥缺少此操作的权限"), "err")
+    except Exception:
+        flash(request, T("OVH 未确认操作结果，请核对当前状态和最近任务"), "err")
+    return redirect(f"/vps/{endpoint}/{name}")
 
 
 @app.get("/servers/{endpoint}/{name}/network", response_class=HTMLResponse)

@@ -28,6 +28,7 @@
       {% for key, title in sections.items() %}
       <a class="{{ 'on' if key == section }}"{% if key == section %} aria-current="page"{% endif %} href="/ovh?endpoint={{ endpoint }}&amp;section={{ key }}">{{ ic(sec_icons.get(key, 'profile')) }}<span>{{ _(title) }}</span></a>
       {% endfor %}
+      <a class="btn sm ghost" href="{{ request.url_for('support_index', endpoint=endpoint) }}">{{ _("客服工单") }}</a>
     </nav>
     <form method="get" action="/ovh" class="row">
       <input type="hidden" name="section" value="{{ section }}">
@@ -179,7 +180,7 @@
     {% set vkind = ('running' if item.state == 'running' else 'alert') ~ (' soon' if item.daysLeft is not none and item.daysLeft <= 15 else '') %}
     <tr data-fitem data-fkind="{{ vkind }}">
       <td class="name">
-        <b class="wrap">{{ item.display or item.name }}</b>
+        {% if item.error %}<b class="wrap">{{ item.name }}</b>{% else %}<a class="wrap" href="{{ request.url_for('vps_detail', endpoint=endpoint, name=item.name) }}"><b>{{ item.display or item.name }}</b></a>{% endif %}
         <div class="small muted mono">{{ item.name }}<button type="button" class="copybtn" data-copy="{{ item.name }}" title="{{ _('复制名称') }}">{{ ic("copy") }}</button></div>
       </td>
       {% if item.error %}<td colspan="6">{{ ovh_problem(item.error) }}</td>{% else %}

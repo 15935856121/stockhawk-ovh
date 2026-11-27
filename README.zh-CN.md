@@ -49,6 +49,8 @@
 - **独服管理**：从「我的服务器」点机器名称，查看硬件、上下行、启动选项和最近任务。可以设置救援 SSH 公钥及下次启动方式、硬重启，也能核对服务名后提交 Debian 重装。写操作需要相应的 OVH `PUT /dedicated/server/{serviceName}`、`POST /dedicated/server/{serviceName}/reboot` 或 `POST /dedicated/server/{serviceName}/reinstall` 权限。
 - **优惠码和下单耗时** 每个型号可填写优惠码。OVH 明确拒绝优惠码时，以原价核对首期上限，日志和订单详情会记录结果和各阶段耗时。
 - **待上架任务** 按已知 `planCode` 添加待上架型号并填写所需配置。等 OVH 目录提供相同的配置和机房，再加入库存监控。
+- **独服维护和 VPS 管理** 可以查看计划维护、重装进度、BIOS 能力、虚拟 MAC、辅助 DNS、备份和网络选项。VPS 支持手动开机、关机、重启和创建快照，操作需要对应的 OVH 写权限。
+- **OVH 客服工单** 从「OVH 账户」查看、搜索、新建、回复、关闭或重开工单。读取需要 `GET /support/tickets` 和 `GET /support/tickets/*`，提交操作需要相应的 `POST /support/tickets/*` 权限。
 - **安全**：OVH 密钥 Fernet 加密存储、严格 CSP、CSRF + 同源校验、SSRF 防护、登录限速、审计日志，详见 [docs/SECURITY.md](docs/SECURITY.md)
 - **全球机房库存地图**：控制台用世界地图 + 欧洲放大图显示各机房库存（绿 充足 / 黄 少量 / 蓝 等交付 / 红 无货 / 灰 未监控），悬停看各型号详情
 - 浅色 / 深色主题（跟随系统），移动端可用

@@ -1,0 +1,32 @@
+{% extends "base.html" %}{% from "_macros.html" import service_panels, ovh_problem, ic %}
+{% block title %}{{ vps.display or vps.name }} · VPS{% endblock %}
+{% block content %}
+<div class="pagehead"><div><h1><span>{{ vps.display or vps.name }}</span></h1><p class="mono wrap"><span>{{ vps.name }}</span> · {{ endpoint }}</p></div>
+  <a class="btn" href="/ovh?endpoint={{ endpoint }}&amp;section=vps">{{ _("VPS 清单") }}</a>
+</div>
+<section class="card">
+  <h2>{{ _("VPS 配置与状态") }}</h2>
+  {% if vps.error %}<p class="muted">{{ ovh_problem(vps.error) }}</p>{% else %}
+  <dl class="kv">
+    <dt>{{ _("状态") }}</dt><dd>{{ vps.stateCn or '–' }}</dd>
+    <dt>{{ _("配置") }}</dt><dd>{{ vps.model or '–' }}{% if vps.cores %} · {{ vps.cores }} vCPU{% endif %}{% if vps.ram %} · {{ vps.ram }}{% endif %}{% if vps.disk %} · {{ vps.disk }}{% endif %}</dd>
+    <dt>{{ _("机房") }}</dt><dd>{{ vps.zone or '–' }}</dd>
+    <dt>IP</dt><dd class="mono wrap"><span>{{ vps.ips|join(', ') or '–' }}</span></dd>
+    <dt>{{ _("到期") }}</dt><dd>{{ vps.expiration or '–' }}{% if vps.renew %} · {{ vps.renew }}{% endif %}</dd>
+  </dl>
+  <form method="post" action="{{ request.url_for('vps_action', endpoint=endpoint, name=vps.name) }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for action in ('start', 'stop', 'reboot') %}
+      <button name="action" value="{{ action }}" data-confirm="{{ _('确认对 {0} 执行「{1}」？', vps.name, vps_actions[action]) }}">{{ vps_actions[action] }}</button>
+    {% endfor %}
+  </form>
+  <form method="post" action="{{ request.url_for('vps_action', endpoint=endpoint, name=vps.name) }}" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="createSnapshot">
+    <label for="snapshot-description">{{ _("快照说明") }}</label><input id="snapshot-description" name="description" maxlength="160">
+    <button data-confirm="{{ _('确认对 {0} 执行「{1}」？', vps.name, vps_actions.createSnapshot) }}">{{ vps_actions.createSnapshot }}</button>
+  </form>
+  {% endif %}
+</section>
+{{ service_panels(panels) }}
+{% endblock %}

@@ -292,6 +292,44 @@ def message(c, message_id):
             "kind": kind, "kindCn": MAIL_KIND_CN[kind], "error": error}
 
 
+def vps_summary(c, name):
+    path = "/vps/" + quote(name, safe="")
+    info, failure = _read(c, path)
+    if failure:
+        return {"name": name, "error": failure}
+    info = info or {}
+    service = A._soft(c, path + "/serviceInfos", {}) or {}
+    model = info.get("model") or {}
+    ips = A._soft(c, path + "/ips", []) or []
+    st = info.get("state") or ""
+    svc_st = service.get("status") or ""
+    exp = service.get("expiration")
+    return {
+        "name": name,
+        "display": info.get("displayName"),
+        "state": st,
+        "stateCn": VPS_STATE_CN.get(st, st),
+        "zone": info.get("zone") or info.get("cluster"),
+        "cluster": info.get("cluster") or "",
+        "model": model.get("name"),
+        "offer": model.get("offer") or info.get("offerType") or "",
+        "version": model.get("version") or "",
+        "cores": model.get("vcore") or info.get("vcore"),
+        "ram": A._fmt_gb(A._size({"value": model.get("memory") or info.get("memoryLimit"), "unit": "MB"})),
+        "disk": A._fmt_gb(model.get("disk")),
+        "netboot": info.get("netbootMode") or "",
+        "slaMonitoring": info.get("slaMonitoring"),
+        "ips": ips[:8],
+        "ipCount": len(ips),
+        "created": service.get("creation"),
+        "expiration": exp,
+        "daysLeft": A.days_until(exp),
+        "serviceStatus": svc_st,
+        "serviceStatusCn": A.SERVICE_STATUS_CN.get(svc_st, svc_st),
+        "renew": A.format_renew(service),
+    }
+
+
 def vps_inventory(c):
     names, error = _read(c, "/vps")
     if error:
@@ -300,41 +338,7 @@ def vps_inventory(c):
 
     def detail(name):
         with lang_scope(lang):
-            path = "/vps/" + quote(name, safe="")
-            info, failure = _read(c, path)
-            if failure:
-                return {"name": name, "error": failure}
-            info = info or {}
-            service = A._soft(c, path + "/serviceInfos", {}) or {}
-            model = info.get("model") or {}
-            ips = A._soft(c, path + "/ips", []) or []
-            st = info.get("state") or ""
-            svc_st = service.get("status") or ""
-            exp = service.get("expiration")
-            return {
-                "name": name,
-                "display": info.get("displayName"),
-                "state": st,
-                "stateCn": VPS_STATE_CN.get(st, st),
-                "zone": info.get("zone") or info.get("cluster"),
-                "cluster": info.get("cluster") or "",
-                "model": model.get("name"),
-                "offer": model.get("offer") or info.get("offerType") or "",
-                "version": model.get("version") or "",
-                "cores": model.get("vcore") or info.get("vcore"),
-                "ram": A._fmt_gb(A._size({"value": model.get("memory") or info.get("memoryLimit"), "unit": "MB"})),
-                "disk": A._fmt_gb(model.get("disk")),
-                "netboot": info.get("netbootMode") or "",
-                "slaMonitoring": info.get("slaMonitoring"),
-                "ips": ips[:8],
-                "ipCount": len(ips),
-                "created": service.get("creation"),
-                "expiration": exp,
-                "daysLeft": A.days_until(exp),
-                "serviceStatus": svc_st,
-                "serviceStatusCn": A.SERVICE_STATUS_CN.get(svc_st, svc_st),
-                "renew": A.format_renew(service),
-            }
+            return vps_summary(c, name)
 
     names = sorted(names or [])
     with ThreadPoolExecutor(max_workers=A.WORKERS) as pool:

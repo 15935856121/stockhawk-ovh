@@ -21,6 +21,7 @@
   </div>
   <div class="row">
     <a class="btn primary" href="{{ request.url_for('server_network', endpoint=endpoint, name=server.name) }}">{{ ic("bar-chart") }} {{ _("网卡与流量") }}</a>
+    <a class="btn" href="{{ request.url_for('server_inspection', endpoint=endpoint, name=server.name) }}">{{ _("维护与网络选项") }}</a>
     {% if local_order %}<a class="btn" href="/orders/{{ local_order.id }}">{{ ic("profile") }} {{ _("交付对比") }}</a>{% endif %}
     {% if MANAGER_URLS.get(endpoint) %}<a class="btn" href="{{ MANAGER_URLS[endpoint] }}{{ server.name|urlencode }}" target="_blank" rel="noopener noreferrer">{{ ic("link") }} {{ _("OVH 控制台") }}</a>{% endif %}
     <a class="btn ghost" href="/#myservers">{{ _("我的服务器") }}</a>

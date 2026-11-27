@@ -1,6 +1,7 @@
 """python tests/mock_account_test.py  - account view (orders + servers) against the fake OVH API, incl. 403."""
 import asyncio
 import os
+import re
 import sys
 import time
 from unittest.mock import patch
@@ -85,6 +86,13 @@ class FakeViews(F):
     mode = "ok"
     mac = "02:00:00:00:00:02"
     root = "/dedicated/server/ns3141592.ip-203-0-113.eu/networkInterfaceController"
+    writes = []
+
+    def post(self, path, **kwargs):
+        self.writes.append((path, kwargs))
+        if path == "/support/tickets/create":
+            return {"ticketId": 102}
+        return {"id": 91}
 
     def _get(self, path, **kw):
         if path == self.root:
@@ -169,18 +177,40 @@ def test_view_routes():
     check(client.get("/ovh", follow_redirects=False).status_code == 303, "web: OVH account requires login")
     app.dependency_overrides[require_user] = lambda: User(id=2, username="demo", is_admin=False)
     with patch("app.main.account_ctx", return_value=(["ovh-eu"], {})), \
-            patch("app.worker.load_creds", return_value=CREDS), patch.object(E, "make_client", return_value=FakeViews()):
+            patch("app.worker.load_creds", return_value=CREDS), patch("app.main.audit"), \
+            patch.object(E, "make_client", return_value=FakeViews()):
         for url, marker in (
             ("/ovh", "42.00 €"), ("/ovh?section=billing", "FR00012"), ("/ovh?section=vps", "VPS inventory"),
             ("/ovh?section=messages", "message_id=12"), ("/ovh?section=messages&message_id=12", "Check account"),
             ("/ovh/ovh-eu/orders/231890455", "FRAUD_MANUAL_REVIEW"),
             ("/servers/ovh-eu/ns3141592.ip-203-0-113.eu/network", "900 bps"),
+            ("/servers/ovh-eu/ns3141592.ip-203-0-113.eu/inspection", "diskReplacement"),
+            ("/servers/ovh-eu/ns3141592.ip-203-0-113.eu/inspection?section=network", "Firewall"),
+            ("/vps/ovh-eu/vps-98a1c2d3.vps.ovh.net", "Before upgrade"),
+            ("/ovh/ovh-eu/support", "Dedicated server delivery update"),
+            ("/ovh/ovh-eu/support/101", "The service is being prepared."),
         ):
             page = client.get(url)
             check(page.status_code == 200 and marker in page.text, f"web: {url}")
         check(client.get("/servers/ovh-eu/ns3141592.ip-203-0-113.eu/network?period=invalid").status_code == 400,
               "web: rejects an unsupported traffic range")
         check(client.get("/ovh/ovh-eu/orders/9999").status_code == 404, "web: unknown order gives 404")
+        check(client.get("/ovh/ovh-eu/support/9999").status_code == 404, "web: unknown ticket gives 404")
+        support_url = "/ovh/ovh-eu/support/101"
+        token = re.search(r'name="csrf" value="([^"]+)"', client.get(support_url).text)[1]
+        headers = {"Origin": "http://testserver"}
+        check(client.post(support_url, data={"action": "reply", "body": "No CSRF"}, headers=headers).status_code == 400,
+              "web: ticket reply requires CSRF")
+        response = client.post(support_url, data={"action": "reply", "body": "Please check", "csrf": token}, headers=headers,
+                               follow_redirects=False)
+        check(response.status_code == 303 and FakeViews.writes[-1] == ("/support/tickets/101/reply", {"body": "Please check"}),
+              "web: ticket reply uses the account endpoint")
+        response = client.post("/vps/ovh-eu/unowned.example.test", data={"action": "reboot", "csrf": token}, headers=headers)
+        check(response.status_code == 404 and len(FakeViews.writes) == 1, "web: cannot reboot an unowned VPS")
+        response = client.post("/vps/ovh-eu/vps-98a1c2d3.vps.ovh.net", headers=headers, follow_redirects=False,
+                               data={"action": "createSnapshot", "description": "Fixture", "csrf": token})
+        check(response.status_code == 303 and FakeViews.writes[-1] == ("/vps/vps-98a1c2d3.vps.ovh.net/createSnapshot", {"description": "Fixture"}),
+              "web: confirmed VPS snapshot uses the owned service")
     app.dependency_overrides.pop(require_user)
 
 

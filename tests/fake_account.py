@@ -196,6 +196,13 @@ class FakeAccountOVH:
         if path == "/me/notification/email/history/503":
             return {"id": 503, "date": _iso(6, 9), "subject": "[OVHcloud] Order #231874012 awaiting payment / fraud review",
                     "body": "Order #231874012 is awaiting payment confirmation."}
+        if path == "/support/tickets":
+            return [] if m == "empty" else [101]
+        if path == "/support/tickets/101":
+            return {"ticketId": 101, "ticketNumber": 1051, "state": "open", "canBeClosed": True,
+                    "subject": "Dedicated server delivery update", "updateDate": _iso(2)}
+        if path == "/support/tickets/101/messages":
+            return [{"creationDate": _iso(2), "from": "support", "body": "The service is being prepared."}]
         if p[0] == "vps":
             if m == "empty":
                 return []
@@ -213,6 +220,12 @@ class FakeAccountOVH:
                             "renew": {"automatic": True, "period": 1, "deleteAtExpiration": False}}
                 if vrest == "ips":
                     return ["198.51.100.210", "2001:db8:403:99::1"]
+                if vrest == "distribution":
+                    return {"name": "Debian 12", "distribution": "debian"}
+                if vrest == "automatedBackup":
+                    return {"state": "enabled", "schedule": "02:00", "rotation": 7}
+                if vrest == "snapshot":
+                    return {"id": 101, "description": "Before upgrade", "creationDate": _iso(2)}
             self._404(path)
         if p[0] == "dedicated":
             if m == "denied":
@@ -231,6 +244,14 @@ class FakeAccountOVH:
                 return {"bootType": "rescue", "description": "OVH rescue-customer (Debian 12 x86_64)", "kernel": "rescue64-pro"}
             if rest == "install/compatibleTemplates":
                 return {"ovh": ["debian12_64", "debian13_64"]}
+            if rest == "install/status":
+                return {"progress": [{"comment": "Installing Debian", "status": "done"}]}
+            if rest == "intervention":
+                return [101]
+            if rest == "intervention/101":
+                return {"type": "diskReplacement", "date": _iso(5)}
+            if rest == "features/firewall":
+                return {"enabled": False, "mode": "manual", "model": "example"}
             if rest == "task":
                 return [801, 800]
             if rest == "task/801":

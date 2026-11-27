@@ -21,3 +21,19 @@
 {% macro ovh_time(value) -%}
   {% if value %}<time datetime="{{ value }}" data-lt="{{ value }}">{{ value[:16]|replace('T', ' ') }}</time>{% else %}–{% endif %}
 {%- endmacro %}
+
+{% macro service_panels(panels) -%}
+<div class="grid2">
+  {% for panel in panels %}
+  <section class="card">
+    <h2>{{ panel.title }}</h2>
+    {% if panel.error %}<p class="muted">{{ ovh_problem(panel.error) }}</p>{% endif %}
+    {% if panel.failed %}<p class="muted small">{{ _("有 {0} 条详情未能读取。", panel.failed) }}</p>{% endif %}
+    {% for row in panel.rows %}
+      <dl class="kv">{% for label, value in row %}<dt>{{ label }}</dt><dd class="wrap">{{ _("是") if value is true else (_("否") if value is false else value) }}</dd>{% endfor %}</dl>
+      {% if not loop.last %}<hr>{% endif %}
+    {% else %}{% if not panel.error and not panel.failed %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}{% endfor %}
+  </section>
+  {% endfor %}
+</div>
+{%- endmacro %}

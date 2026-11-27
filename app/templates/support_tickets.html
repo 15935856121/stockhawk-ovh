@@ -1,0 +1,40 @@
+{% extends "base.html" %}{% from "_macros.html" import ovh_problem, ovh_time %}
+{% block title %}{{ _("客服工单") }}{% endblock %}
+{% block content %}
+<div class="pagehead"><div><h1>{{ _("客服工单") }}</h1><p>{{ endpoint }}</p></div>
+  <a class="btn" href="/ovh?endpoint={{ endpoint }}">{{ _("OVH 账户") }}</a>
+</div>
+<section class="card">
+  <form method="get" action="{{ request.url_for('support_index', endpoint=endpoint) }}" class="row ovh-tools">
+    <label for="ticket-query">{{ _("工单标题") }}</label><input id="ticket-query" type="search" name="q" value="{{ q }}" maxlength="160">
+    <label for="ticket-status">{{ _("状态") }}</label><select id="ticket-status" name="status">
+      <option value="">{{ _("全部") }}</option><option value="open"{% if status == 'open' %} selected{% endif %}>{{ _("处理中") }}</option>
+      <option value="closed"{% if status == 'closed' %} selected{% endif %}>{{ _("已关闭") }}</option>
+    </select><button>{{ _("查询") }}</button>
+  </form>
+  {% if tickets.error %}<p class="muted">{{ ovh_problem(tickets.error) }}</p>{% elif tickets.rows %}
+  <div class="tablewrap"><table class="t"><thead><tr><th>{{ _("编号") }}</th><th>{{ _("工单标题") }}</th><th>{{ _("状态") }}</th><th>{{ _("更新时间") }}</th></tr></thead>
+    <tbody>{% for row in tickets.rows %}<tr><td class="mono">{{ row.ticketNumber or row.ticketId }}</td>
+      <td class="wrap"><a href="{{ request.url_for('support_detail', endpoint=endpoint, ticket_id=row.ticketId) }}">{{ row.subject }}</a></td>
+      <td>{{ _("已关闭") if row.state == 'closed' else row.state }}</td><td>{{ ovh_time(row.updateDate) }}</td></tr>{% endfor %}</tbody>
+  </table></div>{% elif not tickets.failed %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}
+  {% if tickets.failed %}<p class="muted small">{{ _("有 {0} 条详情未能读取。", tickets.failed) }}</p>{% endif %}
+  <div class="row">
+    {% if page > 1 %}<a class="btn sm" href="?page={{ page - 1 }}&amp;status={{ status }}&amp;q={{ q|urlencode }}">{{ _("上一页") }}</a>{% endif %}
+    {% if more %}<a class="btn sm" href="?page={{ page + 1 }}&amp;status={{ status }}&amp;q={{ q|urlencode }}">{{ _("下一页") }}</a>{% endif %}
+  </div>
+</section>
+{% if not tickets.error %}
+<section class="card"><h2>{{ _("新建工单") }}</h2>
+  <form method="post" action="{{ request.url_for('support_create', endpoint=endpoint) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="support-subject">{{ _("工单标题") }}</label><input id="support-subject" name="subject" maxlength="160" required>
+    <div class="grid2"><label>{{ _("类别") }}<select name="category">{% for key in categories %}<option value="{{ key }}">{{ categories[key] }}</option>{% endfor %}</select></label>
+      <label>{{ _("产品") }}<select name="product"><option value="">–</option>{% for key in products %}<option value="{{ key }}">{{ products[key] }}</option>{% endfor %}</select></label></div>
+    <label for="support-service">{{ _("关联服务名") }}</label><input id="support-service" name="service_name" maxlength="253">
+    <label for="support-body">{{ _("工单正文") }}</label><textarea id="support-body" name="body" maxlength="8000" rows="5" required></textarea>
+    <button class="primary" data-confirm="{{ _('向 OVH 提交这张工单？') }}">{{ _("提交工单") }}</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}
