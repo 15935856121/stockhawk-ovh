@@ -57,21 +57,22 @@ def _slim(raw: dict) -> dict:
             "plans": plans, "addons": addons, "products": products}
 
 
-def get_catalog(endpoint: str, subsidiary: str, ctype: str, refresh: bool = False) -> dict:
+def get_catalog(endpoint: str, subsidiary: str, ctype: str, refresh: bool = False, max_age: float | None = None) -> dict:
     if endpoint not in E.ENDPOINTS:
         raise ValueError("unknown endpoint")
     if ctype not in E.CATALOG_TYPES:
         raise ValueError("unknown catalog type")
     subsidiary = "".join(ch for ch in subsidiary.upper() if ch.isalpha())[:6] or "IE"
     key = (endpoint, subsidiary, ctype)
+    ttl = CATALOG_TTL if max_age is None else min(CATALOG_TTL, max_age)
     with _glock:
         lock = _locks.setdefault(key, threading.Lock())
     with lock:
         cur = _mem.get(key)
-        if cur and not refresh and cur.get("v") == SLIM_VERSION and time.time() - cur["fetched"] < CATALOG_TTL:
+        if cur and not refresh and cur.get("v") == SLIM_VERSION and time.time() - cur["fetched"] < ttl:
             return cur
         path = os.path.join(CACHE_DIR, f"{endpoint}_{subsidiary}_{ctype}.json")
-        if not refresh and os.path.exists(path) and time.time() - os.path.getmtime(path) < CATALOG_TTL:
+        if not refresh and os.path.exists(path) and time.time() - os.path.getmtime(path) < ttl:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             if data.get("v") == SLIM_VERSION:

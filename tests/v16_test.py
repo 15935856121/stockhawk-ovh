@@ -94,6 +94,14 @@ with TestClient(M.app, base_url=B) as c, TestClient(M.app, base_url=B) as c2:
     s = {x["code"]: x for x in d["sites"]}
     check("endpoint: gra high, sgp low, bhs wait, par none", (s["gra"]["level"], s["sgp"]["level"], s["bhs"]["level"], s["par"]["level"]) == ("high", "low", "wait", "none"),
           {k: s[k]["level"] for k in ("gra", "sgp", "bhs", "par")})
+    def failed_watch(ep, pc):
+        feed = FakeFeed(pc)
+        feed.error = "fixture: OVH unavailable"
+        return feed
+    M.hub.watch = failed_watch
+    stale = {item["code"]: item for item in c.get("/api/stock/map").json()["sites"]}
+    check("endpoint: a failed stock refresh shows the cached datacenter as unknown", stale["gra"]["level"] == "unknown")
+    M.hub.watch = fake_watch
     check("endpoint: no-store + CSP headers", "no-store" in r.headers.get("cache-control", "") and "default-src 'self'" in r.headers.get("content-security-policy", ""))
     check("endpoint: GET only (POST refused)", c.post("/api/stock/map", headers={"Origin": B}).status_code in (403, 405))
 

@@ -827,11 +827,11 @@ async def _stock_rows(endpoint: str, subsidiary: str, items: list[tuple[str, str
             if not can:
                 price = first = setup_val = None   # no such addon: OVH has no price for this variant
             for d in e.get("datacenters") or []:
-                av = d.get("availability") or "unknown"
+                av = "unknown" if feed.error else (d.get("availability") or "unknown")
                 rows.append({"name": name, "cpu": cpu, "plan": pc, "type": ct, "dc": d.get("datacenter"),
                              "dcLabel": E.dc_label(d.get("datacenter") or ""), "memory": mem, "storage": sto,
                              "ram": E.short_ram(mem), "disk": E.short_disk(sto), "bandwidth": def_bw, "default": is_def,
-                             "availability": av, "inStock": av not in E.UNAVAIL, "rank": AV_RANK.get(av, 6),
+                             "availability": av, "inStock": E.stock_available(av), "rank": AV_RANK.get(av, 6),
                              "price": round(price, 2) if price is not None else None, "setup": setup_val,
                              "first": first, "currency": sym,
                              "orderable": can, "why": why})
@@ -1103,6 +1103,13 @@ async def task_save(request: Request, user: User = Depends(require_user), db: Se
             if not math.isfinite(cap) or cap <= 0:
                 raise HTTPException(400, T("型号首期含税上限必须是大于零的数字"))
             item["priceCap"] = cap
+        coupon = str(x.get("coupon") or "").strip()
+        if coupon:
+            if len(coupon) > 80 or not coupon.isprintable():
+                raise HTTPException(400, T("优惠码不能超过 80 个字符或包含换行。"))
+            item["coupon"] = coupon
+        if x.get("waitForListing") is True:
+            item["waitForListing"] = True
         key = (pc, item["memory"], item["storage"], item["bandwidth"], tuple(dcs))
         if key in seen:
             continue
@@ -1348,7 +1355,8 @@ def order_detail(oid: int, request: Request, user: User = Depends(require_user),
             official = None
     task = db.get(Task, o.task_id) if o.task_id else None
     return render(request, "order_detail.html", user, o=o, spec=spec, official=official, detail=detail, task=task,
-                  OVH_STATUS_CN=A.ORDER_STATUS_CN, order_endpoint=o.endpoint or (task.endpoint if task else ""))
+                  OVH_STATUS_CN=A.ORDER_STATUS_CN, attempt_stages=E.ATTEMPT_STAGES,
+                  order_endpoint=o.endpoint or (task.endpoint if task else ""))
 
 
 @app.post("/orders/{oid}/check")

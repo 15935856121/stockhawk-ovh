@@ -44,7 +44,7 @@ r = worker.TaskRunner(99)
 r.t = t
 r._send_card = lambda p, pick, mode, dedupe, extra=None: sent.append(("STOCK_FOUND", mode, p["label"], dedupe))
 r.L = lambda marker, msg="", **kw: logs.append((marker, msg))
-feed = types.SimpleNamespace(data={"x": 1})
+feed = types.SimpleNamespace(data={"x": 1}, error=None)
 plan = {"planCode": "24ska01", "label": "KS-A", "cpu": "Intel i7-6700k", "feed": feed, "dcs": ["gra", "rbx", "sbg"]}
 pick = {"dc": "gra", "availability": "1H-low", "memory": "ram-32g-noecc-2133-24ska01", "storage": "softraid-1x480ssd-24ska01",
         "datacenters": [("gra", "1H-low"), ("rbx", "72H"), ("bhs", "1H-low")]}
@@ -52,6 +52,10 @@ now = 1_000_000.0
 r._notify_only([plan], [(plan, pick)], now)
 ok("alert when stock appears", len(sent) == 1 and sent[0][0] == "STOCK_FOUND", sent)
 r._notify_only([plan], [(plan, pick)], now + 30)
+feed.error = "fixture: upstream unavailable"
+r._notify_only([plan], [], now + 31)
+ok("stale stock does not clear the previous alert", plan["alerted"])
+feed.error = None
 ok("no repeat while still in stock", len(sent) == 1)
 r._notify_only([plan], [], now + 60)
 ok("sold out -> log, no alert", len(sent) == 1 and any("no longer" in str(m) for _, m in logs))

@@ -17,6 +17,14 @@
 <div class="card" id="selcard">
   <h2><span class="step">2</span> {{ _("已选机器") }} <span class="tag accent" id="selcount"></span> <span class="muted small">{{ _("顺序 = 下单优先级；拖动或用 ↑/↓ 调整。每项可改内存 / 硬盘 / 带宽和机房（不选 = 任意）") }}</span></h2>
   <ol class="seltray" id="tray"></ol>
+  <details>
+    <summary>{{ _("添加待上架型号") }}</summary>
+    <div class="row ovh-tools">
+      <label for="listing-plan">planCode</label><input id="listing-plan" maxlength="80" autocomplete="off">
+      <label for="listing-type">{{ _("目录") }}</label><select id="listing-type">{% for code, title in CATALOG_TYPES.items() %}<option value="{{ code }}">{{ title }}</option>{% endfor %}</select>
+      <button id="listing-add" type="button">{{ _("等待上架") }}</button>
+    </div>
+  </details>
   <div class="optgrid">
     <label class="optcard"><input type="checkbox" class="vh" role="switch" name="any_config" {% if t.any_config %}checked{% endif %}><div class="tx"><b>{{ ic("appstore") }} {{ _("允许非基础配置") }}</b><span>{{ _("内存/硬盘为「任意」时，也会买加价的可选配置；关闭时只买官网基础配置") }}</span></div><span class="tr"></span></label>
   </div>
@@ -73,7 +81,7 @@
 </form>
 {% endblock %}
 {% block scripts %}
-<script nonce="{{ csp_nonce }}" src="/static/stocktable.js?v=2"></script>
+<script nonce="{{ csp_nonce }}" src="/static/stocktable.js?v=3"></script>
 <script nonce="{{ csp_nonce }}">
 const DCL = {{ DC_LABEL|tojson }};
 const INIT = {plans: {{ plans|tojson }}, extras: {{ (t.extra_addons or "")|tojson }}.split(',').filter(Boolean)};
@@ -92,6 +100,14 @@ async function detail(p){
   return details[k];
 }
 const tray = new SelectionTray($('tray'), SEL, detail, DCL, renderExtras);
+$('listing-add').addEventListener('click', () => {
+  const field = $('listing-plan'), planCode = field.value.trim();
+  if (!/^[A-Za-z0-9_.-]{2,80}$/.test(planCode)) { field.focus(); alert(T('请输入有效的 planCode')); return; }
+  if (SEL.addWhole({planCode, type: $('listing-type').value, label: planCode, waitForListing: true})) field.value = '';
+});
+$('listing-plan').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('listing-add').click(); }
+});
 async function renderExtras(){
   const ex = $('extras'), items = SEL.items;
   const d = items.length === 1 ? await detail(items[0]) : null;

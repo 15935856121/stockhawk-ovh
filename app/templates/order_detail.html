@@ -75,6 +75,8 @@
     <dt>{{ _("内存 / 硬盘") }}</dt><dd>{{ op.memL or "-" }} · {{ op.stoL or "-" }}<br><span class="mono small muted">{{ o.memory or "-" }} / {{ o.storage or "-" }}</span></dd>
     {% set m = order_money(o) %}<dt>{{ _("首期含税") }}</dt><dd>{{ m.text }}{% if m.cny %} <span class="muted">{{ m.cny }}</span>{% endif %}{% if detail.withoutTax is defined and detail.withoutTax is not none %} <span class="muted small">({{ _("不含税") }} {{ detail.withoutTax }})</span>{% endif %}</dd>
     <dt>{{ _("下单方式") }}</dt><dd>{{ PAY_MODE_CN.get(detail.payMode, "-") if detail.payMode else "-" }}{% if detail.checkout_ms %} <span class="muted small">· {{ _("结账耗时 {0}ms", detail.checkout_ms) }}</span>{% endif %}</dd>
+    {% if detail.timingsMs %}<dt>{{ _("本轮耗时") }}</dt><dd>{% for stage, ms in detail.timingsMs.items() %}<span class="tag gray">{{ attempt_stages.get(stage, stage) }} {{ ms }} ms</span> {% endfor %}</dd>{% endif %}
+    {% if detail.couponStatus %}<dt>{{ _("优惠码") }}</dt><dd>{{ _("优惠码已提交") if detail.couponStatus == 'applied' else _("OVH 拒绝优惠码，本单使用原价。") }}</dd>{% endif %}
     {% if o.notified %}
     <dt>{{ _("已发送通知") }}</dt>
     <dd>{% for n in o.notified.split(',') if n %}<span class="tag green">{{ _("付款通知") if n == 'paid' else (_("交付通知") if n == 'delivered' else n) }}</span> {% endfor %}</dd>

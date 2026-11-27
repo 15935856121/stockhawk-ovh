@@ -26,6 +26,7 @@ import json
 import re
 import threading
 import time
+from contextlib import contextmanager
 from typing import Any, Callable
 
 import ovh
@@ -55,7 +56,9 @@ DC_LABEL = TDict({
 CANADA_DCS = {"bhs", "yyz"}
 APAC_DCS = {"sgp", "syd", "mum", "bom", "ynm"}
 US_DCS = {"hil", "vin"}
-UNAVAIL = {"unavailable", "unknown", "comingSoon"}
+STOCK_STATUS_RE = re.compile(r"(?:1H-(?:low|high)|[1-9][0-9]*H)")
+ATTEMPT_STAGES = TDict({"stock": "查询库存", "cart": "创建购物车", "assign": "绑定账户", "item": "添加商品",
+                        "configuration": "配置和配件", "coupon": "应用优惠码", "quote": "核对首期价格", "checkout": "提交订单"})
 PAID = {"checking", "delivering", "delivered", "documentsRequested"}
 DEFINITE_REJECT = (oe.BadParametersError, oe.ResourceNotFoundError, oe.ResourceConflictError,
                    oe.ResourceExpiredError, oe.Forbidden, oe.NotGrantedCall, oe.NotCredential,
@@ -260,13 +263,17 @@ def allowed_regions(plan_obj: dict) -> list[str]:
     return ["europe", "canada"]
 
 
+def stock_available(status: str | None) -> bool:
+    return isinstance(status, str) and STOCK_STATUS_RE.fullmatch(status) is not None
+
+
 def live_stock(plan: str, plan_obj: dict | None, data: list[dict]) -> list[dict]:
     rows = []
     for e in data:
         if e.get("planCode") and e.get("planCode") != plan:
             continue
         dcs = [(d["datacenter"], d["availability"]) for d in e.get("datacenters") or []
-               if d.get("availability") not in UNAVAIL]
+               if d.get("datacenter") and stock_available(d.get("availability"))]
         if not dcs:
             continue
         mem, sto = e.get("memory") or "", e.get("storage") or ""
@@ -417,10 +424,26 @@ def parse_exp(exp):
         return time.time() + 3600
 
 
-def new_assigned_cart(client, subsidiary: str) -> tuple[str, float]:
-    cart = client.post("/order/cart", ovhSubsidiary=subsidiary)
+@contextmanager
+def measure_stage(timings: dict[str, int] | None, stage: str):
+    begin = time.perf_counter()
+    try:
+        yield
+    finally:
+        if timings is not None:
+            timings[stage] = round((time.perf_counter() - begin) * 1000)
+
+
+def new_assigned_cart(client, subsidiary: str, timings: dict[str, int] | None = None) -> tuple[str, float]:
+    with measure_stage(timings, "cart"):
+        cart = client.post("/order/cart", ovhSubsidiary=subsidiary)
     cid = cart["cartId"]
-    client.post(f"/order/cart/{cid}/assign")
+    try:
+        with measure_stage(timings, "assign"):
+            client.post(f"/order/cart/{cid}/assign")
+    except Exception:
+        safe_delete(client, cid)
+        raise
     return cid, parse_exp(cart.get("expire"))
 
 
@@ -444,7 +467,7 @@ class OrderSpec:
     def __init__(self, *, subsidiary: str, catalog_type: str, plan_obj: dict, os_code: str = OS_DEFAULT,
                  duration: str = "P1M", pricing_mode: str = "default", quantity: int = 1,
                  bandwidth: str = "", extra_addons: list[str] | None = None, price_cap: float | None = None,
-                 auto_pay: bool = True, vat_rate: float = 1.23, addon_pricing: dict | None = None):
+                 auto_pay: bool = True, vat_rate: float = 1.23, addon_pricing: dict | None = None, coupon: str = ""):
         self.subsidiary = subsidiary
         self.catalog_type = catalog_type if catalog_type in CATALOG_TYPES else "eco"
         self.plan_obj = plan_obj
@@ -459,6 +482,7 @@ class OrderSpec:
         self.auto_pay = auto_pay
         self.vat_rate = vat_rate or 1.0
         self.addon_pricing = addon_pricing or {}
+        self.coupon = coupon
         self.regions = allowed_regions(plan_obj)
 
     def addon_codes(self, memory: str, storage: str) -> list[str]:
@@ -503,7 +527,8 @@ class OrderSpec:
 
 
 def build_cart(client, spec: OrderSpec, dc: str, memory: str, storage: str,
-               cart_id: str | None = None, workers: list | None = None) -> tuple[str, int, list[str], float]:
+               cart_id: str | None = None, workers: list | None = None,
+               timings: dict[str, int] | None = None) -> tuple[str, int, list[str], float]:
     """Create (or reuse) an assigned cart and fully configure one item. Returns (cid, iid, codes, expire_ts).
 
     With `workers` (extra signed clients) the 3 configurations and the addon options are sent in parallel,
@@ -517,10 +542,21 @@ def build_cart(client, spec: OrderSpec, dc: str, memory: str, storage: str,
         except Exception:
             cid = None
     if not cid:
-        cid, exp = new_assigned_cart(client, spec.subsidiary)
-    item = client.post(f"/order/cart/{cid}/{ct}", planCode=spec.plan, duration=spec.duration,
-                       pricingMode=spec.pricing_mode, quantity=spec.quantity)
-    iid = item["itemId"]
+        cid, exp = new_assigned_cart(client, spec.subsidiary, timings)
+    try:
+        with measure_stage(timings, "item"):
+            item = client.post(f"/order/cart/{cid}/{ct}", planCode=spec.plan, duration=spec.duration,
+                               pricingMode=spec.pricing_mode, quantity=spec.quantity)
+            iid = item["itemId"]
+        with measure_stage(timings, "configuration"):
+            _configure_cart(client, spec, cid, iid, dc, codes, workers)
+    except Exception:
+        safe_delete(client, cid)
+        raise
+    return cid, iid, codes, exp
+
+
+def _configure_cart(client, spec, cid, iid, dc, codes, workers):
     calls = [("cfg", label, value) for label, value in (("dedicated_datacenter", dc), ("dedicated_os", spec.os_code),
                                                           ("region", region_for(dc, spec.regions)))]
     calls += [("opt", code, None) for code in codes]
@@ -528,7 +564,7 @@ def build_cart(client, spec: OrderSpec, dc: str, memory: str, storage: str,
     def run(c, cl):
         if c[0] == "cfg":
             return cl.post(f"/order/cart/{cid}/item/{iid}/configuration", label=c[1], value=c[2])
-        return cl.post(f"/order/cart/{cid}/{ct}/options", itemId=iid, planCode=c[1], duration=spec.duration,
+        return cl.post(f"/order/cart/{cid}/{spec.catalog_type}/options", itemId=iid, planCode=c[1], duration=spec.duration,
                        pricingMode=spec.pricing_mode, quantity=spec.quantity)
 
     if workers:
@@ -546,7 +582,6 @@ def build_cart(client, spec: OrderSpec, dc: str, memory: str, storage: str,
     else:
         for c in calls:
             run(c, client)
-    return cid, iid, codes, exp
 
 
 def verify_cart(client, spec: OrderSpec, cid: str, iid: int, dc: str, codes: list[str]) -> tuple[float, float]:
@@ -694,13 +729,25 @@ class CheckoutResult:
 
 
 def preview_cart(client, spec: OrderSpec, pick: dict, log: Logger, keep: bool = False,
-                 workers: list | None = None) -> CheckoutResult:
+                 workers: list | None = None, timings: dict[str, int] | None = None) -> CheckoutResult:
     """Slow path part 1: build cart, GET /checkout, parse first invoice, enforce cap. Deletes cart unless keep.
     keep=True means a real order follows: then an unparseable price is always refused, cap or not."""
     cid = None
     try:
-        cid, iid, codes, _ = build_cart(client, spec, pick["dc"], pick["memory"], pick["storage"], workers=workers)
-        prev = client.get(f"/order/cart/{cid}/checkout")
+        cid, iid, codes, _ = build_cart(client, spec, pick["dc"], pick["memory"], pick["storage"], workers=workers, timings=timings)
+        coupon_status = ""
+        if spec.coupon:
+            with measure_stage(timings, "coupon"):
+                try:
+                    client.post(f"/order/cart/{cid}/coupon", coupon=spec.coupon)
+                    coupon_status = "applied"
+                except (oe.BadParametersError, oe.ResourceNotFoundError, oe.Forbidden, oe.NotGrantedCall):
+                    coupon_status = "rejected"
+                    log("COUPON", T("OVH 拒绝优惠码，本次按未使用优惠码的价格核对上限。"))
+                except Exception:
+                    raise RuntimeError(T("优惠码请求结果不明，本轮购物车已放弃。")) from None
+        with measure_stage(timings, "quote"):
+            prev = client.get(f"/order/cart/{cid}/checkout")
         total = first_invoice_total(prev)
         log("PREVIEW", T("购物车预览: ") + json.dumps(prev.get("prices", prev), ensure_ascii=False, default=str)[:800])
         if total is None and (keep or spec.price_cap is not None):
@@ -712,7 +759,7 @@ def preview_cart(client, spec: OrderSpec, pick: dict, log: Logger, keep: bool = 
         if not keep:
             safe_delete(client, cid)
             cid = None
-        return CheckoutResult("preview", cid=cid, total=total, codes=codes)
+        return CheckoutResult("preview", cid=cid, total=total, codes=codes, couponStatus=coupon_status)
     except Exception as e:
         safe_delete(client, cid)
         return CheckoutResult("failed", reason=f"{type(e).__name__}: {e}")

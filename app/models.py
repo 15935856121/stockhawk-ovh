@@ -168,7 +168,7 @@ class AuditLog(Base):
 
 
 def task_plans(t: "Task") -> list[dict]:
-    """Ordered list of {planCode,label,memory,storage,bandwidth[,type,dcs,priceCap]} for a task.
+    """Ordered model configurations with optional datacenters, price caps, and coupons.
     `dcs` is only present for v1.9 selection items (list, [] = any); legacy rows use the task-wide datacenters."""
     import json
     try:
@@ -183,7 +183,9 @@ def task_plans(t: "Task") -> list[dict]:
             out.append({"planCode": str(x["planCode"]), "label": x.get("label") or "", "memory": x.get("memory") or "",
                         "storage": x.get("storage") or "", "bandwidth": x.get("bandwidth") or "",
                         "type": x.get("type") or "", "dcs": [d for d in (x.get("dcs") or []) if isinstance(d, str)],
-                        **({"priceCap": x["priceCap"]} if x.get("priceCap") is not None else {})})
+                        **({"priceCap": x["priceCap"]} if x.get("priceCap") is not None else {}),
+                        **({"coupon": x["coupon"]} if isinstance(x.get("coupon"), str) and x["coupon"] else {}),
+                        **({"waitForListing": True} if x.get("waitForListing") is True else {})})
         if out:
             return out
     codes = [c for c in (t.plan_codes or "").split(",") if c] or ([t.plan_code] if t.plan_code else [])

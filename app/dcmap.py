@@ -5,6 +5,7 @@
 * aggregate()  - per-site summary of the live stock rows produced by main._stock_rows (shared poller data).
 """
 from .i18n import TDict, T, tr
+from .ovh_engine import stock_available
 import re
 
 # code: (city, country, lat, lon, region). Coordinates are the datacenter towns, not the capital cities.
@@ -48,7 +49,7 @@ def level(av: str | None) -> str:
         return "high"
     if av in ("1H-low", "24H"):
         return "low"
-    if av and re.fullmatch(r"\d+H", av):
+    if stock_available(av):
         return "wait"
     if av == "unavailable":
         return "none"

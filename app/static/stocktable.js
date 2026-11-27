@@ -8,7 +8,8 @@ class TaskSelection {
   constructor(items, onChange, max = 20) {
     this.items = (items || []).map(x => ({planCode: x.planCode, type: x.type || "eco", label: x.label || "", name: x.name || "",
       memory: x.memory || "", storage: x.storage || "", bandwidth: x.bandwidth || "", dcs: [...(x.dcs || [])],
-      memL: x.memL || "", stoL: x.stoL || "", priceCap: x.priceCap ?? ""}));
+      memL: x.memL || "", stoL: x.stoL || "", priceCap: x.priceCap ?? "", coupon: x.coupon || "",
+      waitForListing: x.waitForListing === true}));
     this.onChange = onChange || (() => {}); this.max = max;
   }
   exact(r) { return this.items.findIndex(s => s.planCode === r.plan && s.memory === r.memory && s.storage === r.storage && s.dcs.includes(r.dc)); }
@@ -28,14 +29,15 @@ class TaskSelection {
     this.onChange(); return true;
   }
   addWhole(p) {
-    if (this.items.length >= this.max || this.items.some(s => s.planCode === p.planCode && !s.memory && !s.storage && !s.dcs.length)) return;
-    this.items.push({planCode: p.planCode, type: p.type, label: p.label || p.name, name: p.name || p.label, memory: "", storage: "", bandwidth: "", dcs: [], memL: "", stoL: ""});
-    this.onChange();
+    if (this.items.length >= this.max || this.items.some(s => s.planCode === p.planCode && !s.memory && !s.storage && !s.dcs.length)) return false;
+    this.items.push({planCode: p.planCode, type: p.type, label: p.label || p.name, name: p.name || p.label,
+      memory: "", storage: "", bandwidth: "", dcs: [], memL: "", stoL: "", waitForListing: p.waitForListing === true});
+    this.onChange(); return true;
   }
   move(i, d) { const j = i + d; if (j < 0 || j >= this.items.length) return; [this.items[i], this.items[j]] = [this.items[j], this.items[i]]; this.onChange(); }
   moveTo(from, to) { if (from === to || from < 0 || to < 0) return; const [x] = this.items.splice(from, 1); this.items.splice(to, 0, x); this.onChange(); }
   remove(i) { this.items.splice(i, 1); this.onChange(); }
-  payload() { return this.items.map(s => ({planCode: s.planCode, type: s.type, label: s.label || s.name || "", memory: s.memory, storage: s.storage, bandwidth: s.bandwidth, dcs: s.dcs, priceCap: s.priceCap})); }
+  payload() { return this.items.map(s => ({planCode: s.planCode, type: s.type, label: s.label || s.name || "", memory: s.memory, storage: s.storage, bandwidth: s.bandwidth, dcs: s.dcs, priceCap: s.priceCap, coupon: s.coupon || "", waitForListing: s.waitForListing === true})); }
 }
 
 class StockBrowser {
@@ -218,18 +220,24 @@ class SelectionTray {
     root.innerHTML = items.map((it, i) => {
       const d = ds[i], f = (d && d.families) || {}, name = (d && d.name ? d.name.split(" |")[0] : (it.name || it.label || it.planCode));
       const cpu = d && d.name ? (d.name.split(" | ")[1] || "") : "";
-      const allowed = d ? d.dcs : [], codes = [...allowed.map(x => x.code), ...it.dcs.filter(c => !allowed.some(a => a.code === c))];
+      const provisional = !d && it.waitForListing;
+      const allowed = d ? d.dcs : provisional ? Object.keys(this.dcl).map(code => ({code})) : [];
+      const codes = [...allowed.map(x => x.code), ...it.dcs.filter(c => !allowed.some(a => a.code === c))];
+      const configInput = (key, label, attr, empty, shown) => `<label>${label}${provisional
+        ? `<input data-provisional="${key}" value="${esc(it[key] || '')}" placeholder="${T('留空使用目录配置')}" maxlength="${key === 'storage' ? 160 : 120}">`
+        : `<select data-k="${key}">${this.opts((f[key] || {items: []}).items, attr, it[key], empty, shown)}</select>`}</label>`;
       const dcs = codes.map(c => { const k = it.dcs.indexOf(c), bad = d && !allowed.some(a => a.code === c);
         return `<span class="dc sm ${k >= 0 ? "on" : ""}${bad ? " bad" : ""}" data-c="${esc(c)}" role="button" tabindex="0" aria-pressed="${k >= 0}" ${bad ? `title="${T('该型号不在这个机房销售')}"` : ""}><span class="o">${k + 1}</span>${esc(this.dcl[c] || (allowed.find(a => a.code === c) || {}).label || c)}</span>`; }).join("");
       return `<li class="selitem" data-i="${i}" draggable="true">
         <div class="si-head"><span class="grip" title="${T('拖动调整优先级')}" aria-hidden="true">${ICON("menu")}</span><span class="prio" title="${T('下单优先级')}">${i + 1}</span>
-          <div class="si-name"><b>${esc(name)}</b> <code class="pc">${esc(it.planCode)}</code>${cpu ? `<small>${esc(cpu)}${d && d.monthly != null ? T(' · {0}{1}/月', d.currency, d.monthly.toFixed(2)) : ""}</small>` : ""}${d ? "" : `<small class="err">${T('目录中找不到该型号')}</small>`}</div>
+          <div class="si-name"><b>${esc(name)}</b> <code class="pc">${esc(it.planCode)}</code>${cpu ? `<small>${esc(cpu)}${d && d.monthly != null ? T(' · {0}{1}/月', d.currency, d.monthly.toFixed(2)) : ""}</small>` : ""}${d ? "" : `<small class="${provisional ? "muted" : "err"}">${provisional ? T('等待 OVH 目录上架') : T('目录中找不到该型号')}</small>`}</div>
           <div class="si-act"><button type="button" class="sm ghost" data-a="up" title="${T('提高优先级')}" aria-label="${T('提高优先级')}" ${i === 0 ? "disabled" : ""}>${ICON("arrow-up")}</button><button type="button" class="sm ghost" data-a="down" title="${T('降低优先级')}" aria-label="${T('降低优先级')}" ${i === items.length - 1 ? "disabled" : ""}>${ICON("arrow-down")}</button><button type="button" class="sm ghost" data-a="x" title="${T('移除')}" aria-label="${T('移除')}">${ICON("close")}</button></div></div>
         <div class="si-cfg">
-          <label>${T('内存')}<select data-k="memory">${this.opts((f.memory || {items: []}).items, "fragment", it.memory, T('任意'), it.memL)}</select></label>
-          <label>${T('硬盘')}<select data-k="storage">${this.opts((f.storage || {items: []}).items, "fragment", it.storage, T('任意'), it.stoL)}</select></label>
-          <label>${T('带宽')}<select data-k="bandwidth">${this.opts((f.bandwidth || {items: []}).items, "code", it.bandwidth, T('目录默认'))}</select></label>
+          ${configInput("memory", T('内存'), "fragment", T('任意'), it.memL)}
+          ${configInput("storage", T('硬盘'), "fragment", T('任意'), it.stoL)}
+          ${configInput("bandwidth", T('带宽'), "code", T('目录默认'))}
           <label>${T('首期含税上限')}${d && d.currency ? ' (' + esc(d.currency) + ')' : ''}<input type="number" min="0.01" step="0.01" data-price-cap value="${esc(it.priceCap ?? '')}" placeholder="${T('留空沿用任务上限')}"></label>
+          <label title="${T('目录估算不含优惠，实际金额以 OVH 购物车为准')}">${T('优惠码')}<input type="text" data-coupon value="${esc(it.coupon || '')}" maxlength="80" autocomplete="off"></label>
         </div>
         <div class="si-dcs"><span class="k">${T('机房')}</span><div class="dcs">${dcs || `<span class="muted small">${T('目录加载中…')}</span>`}</div><span class="muted small">${it.dcs.length ? T('优先级：') + it.dcs.map(c => this.dcl[c] || c).join(" → ") : T('未选择 = 任意机房')}</span></div>
       </li>`; }).join("");
@@ -239,6 +247,10 @@ class SelectionTray {
       li.querySelectorAll("select[data-k]").forEach(sel => sel.onchange = () => { it[sel.dataset.k] = sel.value;
         if (sel.dataset.k !== "bandwidth") it[sel.dataset.k === "memory" ? "memL" : "stoL"] = sel.value ? sel.selectedOptions[0].textContent : ""; this.s.onChange(); });
       li.querySelector('[data-price-cap]').addEventListener('input', e => { it.priceCap = e.target.value; });
+      li.querySelector('[data-coupon]').addEventListener('input', e => { it.coupon = e.target.value; });
+      li.querySelectorAll('[data-provisional]').forEach(field => field.addEventListener('input', () => {
+        it[field.dataset.provisional] = field.value.trim();
+      }));
       const flip = el => { const c = el.dataset.c; it.dcs = it.dcs.includes(c) ? it.dcs.filter(x => x !== c) : [...it.dcs, c]; this.s.onChange(); };
       li.querySelectorAll(".dc[data-c]").forEach(el => { el.onclick = () => flip(el); el.onkeydown = e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(el); } }; });
       li.draggable = false; const g = li.querySelector(".grip");

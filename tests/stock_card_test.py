@@ -127,7 +127,7 @@ t = types.SimpleNamespace(user_id=1, endpoint="ovh-eu", subsidiary="IE", catalog
                           os_code="none_64.en", alert_cooldown=0, name="", notify_only=True)
 r = worker.TaskRunner(7); r.t = t; r.sym, r.cur = "€", "EUR"
 r.L = lambda *a, **k: None
-feed = types.SimpleNamespace(data={"x": 1})
+feed = types.SimpleNamespace(data={"x": 1}, error=None)
 plan = {"planCode": "24sklb01", "key": "24sklb01", "label": "KS-LE-B", "cpu": "Xeon", "feed": feed, "dcs": ["rbx", "gra"],
         "obj": {"invoiceName": "KS-LE-B", "pricings": [], "configurations": []}, "addons": {}, "ctype": "eco", "card": None}
 pick = {"dc": "rbx", "availability": "1H-low", "memory": "ram-32g-ecc-2666", "storage": "softraid-2x4000sa",

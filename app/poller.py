@@ -119,10 +119,10 @@ class PollHub:
         out = []
         for f in self.feeds.values():
             in_stock = None
-            if f.data is not None:
+            if f.data is not None and not f.error:
                 in_stock = sum(
                     1 for e in f.data for d in (e.get("datacenters") or [])
-                    if (d.get("availability") or "unknown") not in E.UNAVAIL
+                    if E.stock_available(d.get("availability"))
                 )
             out.append({
                 "endpoint": f.endpoint, "plan": f.plan, "subscribers": len(f.subs),

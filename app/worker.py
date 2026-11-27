@@ -182,7 +182,7 @@ class TaskRunner:
         """A plan whose card is open and no longer has matching stock: edit that Telegram message (strikethrough)."""
         hit = {id(p) for p, _pick in picks}
         for p in plans:
-            if p.get("card") and id(p) not in hit and p["feed"] and p["feed"].data is not None:
+            if p.get("card") and id(p) not in hit and p["feed"] and p["feed"].data is not None and not p["feed"].error:
                 ref, p["card"] = p["card"], None
                 threading.Thread(target=notify_sold, args=(ref, now), daemon=True).start()
 
@@ -259,6 +259,70 @@ class TaskRunner:
             await self._cleanup()
             manager.runners.pop(self.task_id, None)
 
+    def _plan_from_catalog(self, t, config, catalog, ctype, want, index, key, single):
+        plan = catalog["plans"].get(config["planCode"])
+        if not plan:
+            return None
+        self.cur = catalog.get("currency", "EUR") or "EUR"
+        self.sym = cur_symbol(self.cur)
+        allowed = E.allowed_dcs(plan)
+        dcs = [dc for dc in want if dc in allowed] if want else allowed
+        if want and not dcs:
+            return None
+        memory, storage = config["memory"], config["storage"]
+        spec = E.OrderSpec(subsidiary=t.subsidiary, catalog_type=ctype, plan_obj=plan, os_code=t.os_code,
+                           duration=t.duration, pricing_mode=t.pricing_mode, quantity=t.quantity,
+                           bandwidth=config["bandwidth"], extra_addons=(t.extra_addons or "").split(",") if single else [],
+                           price_cap=plan_price_cap(t, config), auto_pay=t.auto_pay, vat_rate=t.vat_rate,
+                           addon_pricing={k: v.get("pricings") for k, v in catalog["addons"].items()}, coupon=config.get("coupon", ""))
+        label, cpu = split_invoice(plan.get("invoiceName") or "")
+        label = label or config["label"] or config["planCode"]
+        if config.get("waitForListing"):
+            if any(value and not E.addon_code(plan, family, value, synthesize=False)
+                   for family, value in (("memory", memory), ("storage", storage))):
+                return None
+            if config["bandwidth"] and config["bandwidth"] not in E.family_addons(plan, "bandwidth"):
+                return None
+        blocked = ""
+        if memory or storage:
+            ok, blocked = E.orderable(plan, memory, storage)
+            if not ok and config.get("waitForListing"):
+                return None
+            if not ok:
+                self.L("WARN", T("{0} [{1}] 所选配置无法下单：{2}。该型号只监控、不会下单；想下单请把内存/硬盘改成目录里的选项（或「任意」）",
+                                 label, config["planCode"], blocked))
+            elif memory and storage:
+                spec.addon_codes(memory, storage)
+        return {**config, "label": label, "cpu": cpu, "obj": plan, "spec": spec, "dcs": dcs, "slots": None,
+                "feed": None, "blocked": blocked, "stock": [], "nomatch": "", "ctype": ctype,
+                "addons": catalog.get("addons") or {}, "card": None, "position": index, "key": key,
+                "last_sig": None, "last_preview_sig": None}
+
+    async def _refresh_listings(self, t, waiting, plans, interval, single):
+        catalogs = {}
+        for index, (config, ctype, want, key) in list(waiting.items()):
+            if self.stop_evt.is_set():
+                return
+            if ctype not in catalogs:
+                try:
+                    catalogs[ctype] = await asyncio.to_thread(get_catalog, t.endpoint, t.subsidiary, ctype, max_age=90)
+                except Exception as exc:
+                    catalogs[ctype] = None
+                    self.L("WARN", T("刷新待上架目录失败：{0}", type(exc).__name__), notify=False)
+            catalog = catalogs[ctype]
+            if catalog is None:
+                continue
+            try:
+                entry = self._plan_from_catalog(t, config, catalog, ctype, want, index, key, single)
+            except RuntimeError:
+                continue
+            if entry is not None and not self.stop_evt.is_set():
+                entry["feed"] = hub.subscribe(self.task_id, t.endpoint, entry["planCode"], interval, self.wake)
+                plans.append(entry)
+                plans.sort(key=lambda item: item["position"])
+                del waiting[index]
+                self.L("LISTED", T("{0} 已上架，开始监控所选配置。", entry["label"]), notify=False)
+
     async def _run(self):
         with SessionLocal() as db:
             self.t = t = db.get(Task, self.task_id)
@@ -277,45 +341,30 @@ class TaskRunner:
             types = {}
         user_dcs = [d for d in (t.datacenters or "").split(",") if d]
         plans: list[dict] = []
+        unlisted = {}
         self.sym, self.cur = "€", "EUR"
         dup = {pc for pc in (c["planCode"] for c in cfg) if sum(1 for x in cfg if x["planCode"] == pc) > 1}
         for idx, c in enumerate(cfg):
             ctype = c.get("type") or (types.get(c["planCode"]) or {}).get("type") or t.catalog_type
             cat = await asyncio.to_thread(get_catalog, t.endpoint, t.subsidiary, ctype)
-            plan_obj = cat["plans"].get(c["planCode"])
-            if not plan_obj:
+            if not c.get("waitForListing") and c["planCode"] not in cat["plans"]:
                 raise RuntimeError(T("目录中没有 planCode {0}（{1}/{2}/{3}）", c['planCode'], t.endpoint, t.subsidiary, ctype))
-            self.cur = cat.get("currency", "EUR") or "EUR"
-            self.sym = cur_symbol(self.cur)
-            allowed = E.allowed_dcs(plan_obj)
             want = c["dcs"] if c.get("dcs") is not None else user_dcs   # v1.9 items carry their own datacenters
-            dcs = [d for d in want if d in allowed] if want else allowed
-            if want and not dcs:
+            key = f"{c['planCode']}#{idx + 1}" if c["planCode"] in dup else c["planCode"]
+            try:
+                entry = self._plan_from_catalog(t, c, cat, ctype, want, idx, key, len(cfg) == 1)
+            except RuntimeError:
+                if not c.get("waitForListing"):
+                    raise
+                entry = None
+            if entry is not None:
+                plans.append(entry)
+            elif c.get("waitForListing"):
+                unlisted[idx] = (c, ctype, want, key)
+                self.L("WAIT_LISTING", T("等待 OVH 目录开放型号或所选配置：{0}", c["planCode"]), notify=False)
+            else:
                 self.L("INFO", T("{0} 不提供所选机房 {1}，该型号将被跳过", c['planCode'], ','.join(want)))
-                continue
-            spec = E.OrderSpec(subsidiary=t.subsidiary, catalog_type=ctype, plan_obj=plan_obj, os_code=t.os_code,
-                               duration=t.duration, pricing_mode=t.pricing_mode, quantity=t.quantity,
-                               bandwidth=c["bandwidth"], extra_addons=(t.extra_addons or "").split(",") if len(cfg) == 1 else [],
-                               price_cap=plan_price_cap(t, c), auto_pay=t.auto_pay, vat_rate=t.vat_rate,
-                               addon_pricing={k: v.get("pricings") for k, v in cat["addons"].items()})
-            blocked = ""
-            if c["memory"] or c["storage"]:
-                ok, why = E.orderable(plan_obj, c["memory"], c["storage"])
-                if not ok:
-                    # listed by the availability API (so it shows "in stock") but OVH sells no such addon: keep
-                    # monitoring with a clear message instead of stopping the whole task
-                    blocked = why
-                    self.L("WARN", T("{0} [{1}] 所选配置无法下单：{2}。该型号只监控、不会下单；想下单请把内存/硬盘改成目录里的选项（或「任意」）", split_invoice(plan_obj.get('invoiceName') or '')[0] or c['label'] or c['planCode'], c['planCode'], why))
-                elif c["memory"] and c["storage"]:
-                    spec.addon_codes(c["memory"], c["storage"])  # refuse unknown RAM/disk up-front
-            plans.append({**c, "label": split_invoice(plan_obj.get("invoiceName") or "")[0] or c["label"] or c["planCode"],
-                          "cpu": split_invoice(plan_obj.get("invoiceName") or "")[1],
-                          "obj": plan_obj, "spec": spec, "dcs": dcs, "slots": None, "feed": None, "blocked": blocked,
-                          "stock": [], "nomatch": "", "ctype": ctype, "addons": cat.get("addons") or {}, "card": None,
-                          # identity of this selection item (same planCode may be selected with other configs / DCs)
-                          "key": f"{c['planCode']}#{idx + 1}" if c["planCode"] in dup else c["planCode"],
-                          "last_sig": None, "last_preview_sig": None})
-        if not plans:
+        if not plans and not unlisted:
             raise RuntimeError(T("所选型号都不提供所选机房"))
 
         # 仅提醒 / notify-only: never load keys, never talk to the OVH account (availability is public)
@@ -350,7 +399,7 @@ class TaskRunner:
         else:
             self.L("START", T("{0}/{1} 共 {2} 个型号（按优先级）：{3}；间隔 {4:g}s 模式 {5} 已下单 {6}/{7}", t.endpoint, t.subsidiary, len(plans), desc_plans, interval, mode, t.orders_done, t.max_orders)
                    + (T(" 首期上限 {0}{1}", self.sym, t.price_cap) if t.price_cap is not None else ""))
-        set_status(self.task_id, "running", T("监控中"))
+        set_status(self.task_id, "running", T("等待 OVH 目录上架") if not plans else T("监控中"))
 
         workers = None
         if client and not t.dry_run:
@@ -368,7 +417,7 @@ class TaskRunner:
             def _persist():
                 registry_set(self.task_id, [c for sl in self.slots_list for c in sl.cart_ids()])
             for p in plans:
-                if p["memory"] and p["storage"]:
+                if p["memory"] and p["storage"] and not p["spec"].coupon:
                     p["slots"] = E.Slots(E.make_client(t.endpoint, *creds, timeout=(5, 15)), p["spec"],
                                          p["memory"], p["storage"], p["dcs"], self.L, on_change=_persist)
             n = sum(1 for p in plans if p["slots"])
@@ -377,7 +426,7 @@ class TaskRunner:
                 self.bg.append(asyncio.create_task(self._maintain_slots()))
                 self.L("CARTS", T("快速通道：{0} 个型号预建购物车", n))
             if n < len(plans):
-                self.L("CARTS", T("未同时指定内存和硬盘的型号走普通路径（预览后下单）"))
+                self.L("CARTS", T("使用优惠码或未指定内存与硬盘的型号，先核对购物车价格再下单。"))
 
         since_iso = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=2)).isoformat(timespec="seconds")
         self.wake = asyncio.Event()
@@ -386,6 +435,7 @@ class TaskRunner:
         self.plans = plans
         last_handled, last_ka, fails, backoff_until, last_flush, last_hb = 0.0, time.time(), 0, 0.0, 0.0, 0.0
         orders_done = t.orders_done
+        next_listing = 0.0
 
         while not self.stop_evt.is_set():
             try:
@@ -397,6 +447,11 @@ class TaskRunner:
                 break
             try:
                 now = time.time()
+                if unlisted and now >= next_listing:
+                    next_listing = now + 90
+                    await self._refresh_listings(t, unlisted, plans, interval, len(cfg) == 1)
+                if not plans or self.stop_evt.is_set():
+                    continue
                 if now - last_handled < interval - 0.5:
                     continue  # feeds run faster for another subscriber; respect this task's own interval
                 last_handled = now
@@ -416,8 +471,7 @@ class TaskRunner:
                     if feed.error:
                         if first:
                             errors.append(f"{p['planCode']}: {feed.error}")
-                        if feed.data is None:
-                            continue
+                        continue
                     stock = E.live_stock(p["planCode"], p["obj"], feed.data)
                     for r in (stock if first else []):
                         stock_view.append({"plan": p["planCode"], "label": p["label"], "memory": r["memory"],
@@ -492,13 +546,16 @@ class TaskRunner:
                         price_line = ""
                         if client:
                             self.state["phase"] = "previewing"
-                            r = await asyncio.to_thread(E.preview_cart, client, spec, pick, self.L, False)
+                            timings = {"stock": p["feed"].last_ms}
+                            r = await asyncio.to_thread(E.preview_cart, client, spec, pick, self.L, False, timings=timings)
+                            self._log_timings(timings)
                             if r.outcome == "preview":
                                 self.L("PREVIEW_OK", T("[只预览] {0} 购物车可建，首期含税 {1}，已删除购物车", p['label'], E.fmt_price(r.info.get('total'), self.sym)), notify=False)
                                 price_line = (T("\n购物车预览首期含税 {0}", E.fmt_price(r.info.get('total'), self.sym))
                                               + (T("（{0}）", c) if (c := fx_cny(r.info.get('total'), self.cur)) else ""))
                                 self.record_order("preview", pick, plan=p["planCode"], total=r.info.get("total"),
-                                                  status="dry-run", detail={"codes": r.info.get("codes")}, ctype=spec.catalog_type)
+                                                  status="dry-run", detail={"codes": r.info.get("codes"), "timingsMs": timings,
+                                                                             "couponStatus": r.info.get("couponStatus")}, ctype=spec.catalog_type)
                             else:
                                 self.L("PREVIEW_FAIL", T("[只预览] 预览失败: {0}", r.info.get('reason')))
                         self._send_card(p, pick, T("只预览，不会下单"), f"{self.task_id}:{p.get('key') or p['planCode']}",
@@ -513,13 +570,16 @@ class TaskRunner:
                     self.L("STOCK_FOUND", T("匹配到库存，开始下单: {0}", desc), notify=False)
                     self._send_card(p, pick, T("正在下单（{0}）", mode), f"{self.task_id}:{p.get('key') or p['planCode']}")
                 self.state["phase"] = "ordering"
+                timings = {"stock": p["feed"].last_ms}
+                coupon_status = ""
                 slot = p["slots"].take(pick["dc"]) if p["slots"] else None
                 if slot:
                     self.L("ORDER_TRY", T("快速通道：使用预建购物车 {0}（估算首期 {1}{2}）直接结账", slot['cid'], self.sym, slot['price']))
                     cid = slot["cid"]
                 else:
-                    r = await asyncio.to_thread(E.preview_cart, client, spec, pick, self.L, True, workers)
+                    r = await asyncio.to_thread(E.preview_cart, client, spec, pick, self.L, True, workers, timings=timings)
                     if r.outcome != "preview":
+                        self._log_timings(timings)
                         self.L("ORDER_FAIL", T("{0} 结账前失败: {1}", desc, r.info.get('reason')))
                         fails += 1
                         if fails >= FAIL_LIMIT:
@@ -527,6 +587,7 @@ class TaskRunner:
                             fails, backoff_until = 0, time.time() + BACKOFF_S
                         continue
                     cid = r.info["cid"]
+                    coupon_status = r.info.get("couponStatus")
                 if self.stop_evt.is_set() or orders_done >= t.max_orders:
                     # original do_checkout(): group lock re-checked right before POST /checkout
                     await asyncio.to_thread(E.safe_delete, client, cid)
@@ -535,10 +596,12 @@ class TaskRunner:
                 self.in_checkout = True
                 set_status(self.task_id, "checkout", T("结账请求进行中"))
                 try:
-                    res = await asyncio.to_thread(E.checkout, client, spec, cid, since_iso, self.L)
+                    with E.measure_stage(timings, "checkout"):
+                        res = await asyncio.to_thread(E.checkout, client, spec, cid, since_iso, self.L)
                     self.after_checkout = res.outcome in ("ordered", "pending")
                 finally:
                     self.in_checkout = False
+                self._log_timings(timings)
                 if res.outcome == "rejected":
                     set_status(self.task_id, "running", T("监控中"))
                     self.L("ORDER_FAIL", T("{0} 结账被 OVH 拒绝（未生成订单）: {1}", desc, res.info.get('reason')))
@@ -549,7 +612,7 @@ class TaskRunner:
                     continue
                 if res.outcome == "pending":
                     self.record_order("pending", pick, plan=p["planCode"], status="pending-confirm",
-                                      detail={"error": res.info.get("reason"), "recentOrders": res.info.get("recent")})
+                                      detail={"error": res.info.get("reason"), "recentOrders": res.info.get("recent"), "timingsMs": timings})
                     self.L("PENDING_CONFIRM", T("最近订单: ") + json.dumps(res.info.get("recent"), ensure_ascii=False, default=str)[:1500]
                            + T("\n请到 OVH 控制台确认是否已下单。任务已永久停止，确认后可手动重新启动。"))
                     set_status(self.task_id, "pending_confirm", T("结账结果不确定，请人工确认"), enabled=False)
@@ -560,13 +623,15 @@ class TaskRunner:
                 set_status(self.task_id, "running", T("已下单 {0}/{1}", orders_done, t.max_orders), orders_done=orders_done)
                 order_row = self.record_order("order", pick, plan=p["planCode"], order_id=oid, url=url, total=total,
                                               status="ordered" if t.auto_pay else "unpaid", ctype=spec.catalog_type,
-                                              detail={k: v for k, v in res.info.items() if k != "raw"})
+                                              detail={**{k: v for k, v in res.info.items() if k != "raw"},
+                                                      "timingsMs": timings, "couponStatus": coupon_status})
                 cny = T("（{0}）", c) if (c := fx_cny(total, self.cur)) else ""
                 self.L("ORDER_PLACED", T("{0} orderId={1} 首期含税 {2} 结账耗时 {3}ms 链接 {4}", desc, oid, E.fmt_price(total, self.sym), res.info.get('checkout_ms'), url),
                        title=T("订单已提交 #{0}", oid), link=url,
                        text=ljoin("\n", [desc, T("首期含税 {0}{1}", E.fmt_price(total, self.sym), cny),
                                         T("付款方式：自动扣款中…") if t.auto_pay else T("付款方式：只下单不付款，请尽快到 OVH 付款（点下方链接）"),
-                                        T("本任务已下单 {0}/{1}", orders_done, t.max_orders)]))
+                                        T("本任务已下单 {0}/{1}", orders_done, t.max_orders),
+                                        T("OVH 拒绝优惠码，本单使用原价。") if coupon_status == "rejected" else ""]))
                 if spec.price_cap is not None and (total is None or total > spec.price_cap):
                     self.L("ORDER_OVER_CAP", T("订单 {0} 首期 {1} 对比上限 {2}，请检查", oid, total, spec.price_cap))
                 if t.auto_pay and oid:
@@ -607,6 +672,9 @@ class TaskRunner:
         set_status(self.task_id, "stopped", T("已停止"), polls=t.polls + self.state["polls"])
         tlog(self.task_id, "STOPPED", T("任务已停止"))
 
+    def _log_timings(self, timings: dict[str, int]) -> None:
+        self.L("TIMINGS", T("本轮耗时") + " · " + " / ".join(f"{E.ATTEMPT_STAGES[k]} {ms} ms" for k, ms in timings.items()), notify=False)
+
     def _notify_only(self, plans: list[dict], picks: list, now: float) -> None:
         """仅提醒: alert once when a plan's matching stock appears; after it sells out and comes back, alert again,
         but never more often than the task's cooldown. Every matching plan alerts (not only the top priority one)."""
@@ -614,7 +682,7 @@ class TaskRunner:
         cd = max(0, int(t.alert_cooldown or 0)) * 60
         hit = {id(p): pick for p, pick in picks}
         for p in plans:
-            if p["feed"].data is None:
+            if p["feed"].data is None or p["feed"].error:
                 continue
             pick = hit.get(id(p))
             if not pick:

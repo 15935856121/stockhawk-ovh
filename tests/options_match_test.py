@@ -3,6 +3,8 @@ KS-LE-3 (27skle03-v1, eco, ovh-eu/IE, checked 2026-11-21): the availability API 
 (FRA/GRA 1H-low) but the IE/FR/GB/DE/ES/PL/NL/IT catalogs AND /order/cart/{id}/eco/options only offer
 ram-32g-ddr4-ecc-2666-27skle03-v1. Offline.   python tests/options_match_test.py"""
 import os, sys
+import asyncio
+from unittest.mock import patch
 os.environ.setdefault("SECRET_KEY", "x" * 48)
 os.environ.setdefault("DATA_DIR", "/tmp/ovh-opt-test")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -65,5 +67,71 @@ try:
 except RuntimeError as e:
     check("64G cart refused with clear error", "memory" in str(e), e)
 
+check("stock parser accepts delivery estimates, excludes unrecognised and empty states",
+      all(E.stock_available(x) for x in ("1H", "1H-low", "1H-high", "24H", "1440H"))
+      and not any(E.stock_available(x) for x in (None, "comingSoon", "unknown", "available", "", "0H")))
+
+
+class CouponCart:
+    def __init__(self, disposition):
+        self.disposition = disposition
+        self.calls = []
+
+    def post(self, path, **kwargs):
+        self.calls.append(("POST", path))
+        if path == "/order/cart":
+            return {"cartId": "fixture"}
+        if path.endswith("/eco"):
+            return {"itemId": 1}
+        if path.endswith("/coupon"):
+            if self.disposition == "rejected":
+                raise E.oe.BadParametersError("invalid coupon")
+            if self.disposition == "unknown":
+                raise TimeoutError("timeout")
+
+    def get(self, path):
+        self.calls.append(("GET", path))
+        return {"prices": {"withTax": {"value": 55 if self.disposition == "applied" else 75}}}
+
+    def delete(self, path):
+        self.calls.append(("DELETE", path))
+
+
+for disposition, expected in (("applied", "preview"), ("rejected", "rejected"), ("unknown", "failed")):
+    timings = {}
+    c = CouponCart(disposition)
+    promo = E.OrderSpec(subsidiary="IE", catalog_type="eco", plan_obj=KSLE3, price_cap=65, coupon="LOCAL-FIXTURE")
+    result = E.preview_cart(c, promo, {"dc": "gra", "memory": "", "storage": ""}, lambda *a: None, timings=timings)
+    quoted = ("GET", "/order/cart/fixture/checkout") in c.calls
+    check(f"coupon {disposition}: cap comes from the actual quote or the cart is dropped",
+          result.outcome == expected and quoted == (disposition != "unknown"))
+    check(f"coupon {disposition}: cleans up the cart and records pre-checkout timings",
+          c.calls[-1] == ("DELETE", "/order/cart/fixture") and {"cart", "assign", "item", "configuration", "coupon"} <= timings.keys())
+
+
+async def listing_check():
+    from app import worker as W
+    from app.models import Task
+
+    task = Task(endpoint="ovh-eu", subsidiary="IE", quantity=1, os_code="none_64.en", vat_rate=1.2)
+    runner = W.TaskRunner(1)
+    runner.wake = asyncio.Event()
+    runner.L = lambda *a, **kw: None
+    conf = {"planCode": "27skle03-v1", "label": "", "memory": "ram-64g-ddr4-ecc-2666",
+            "storage": "softraid-3x4000sa", "bandwidth": "", "waitForListing": True}
+    waiting, plans = {0: (conf, "eco", ["gra"], conf["planCode"])}, []
+    catalog = {"plans": {conf["planCode"]: KSLE3}, "addons": {}}
+    with patch.object(W, "get_catalog", side_effect=[{"plans": {}, "addons": {}}, catalog, catalog]), \
+            patch.object(W.hub, "subscribe", return_value=object()) as subscribe:
+        await runner._refresh_listings(task, waiting, plans, 8, True)
+        check("prelisting: absent plan stays waiting", bool(waiting) and not plans and subscribe.call_count == 0)
+        await runner._refresh_listings(task, waiting, plans, 8, True)
+        check("prelisting: missing pinned RAM does not downgrade", bool(waiting) and not plans and subscribe.call_count == 0)
+        conf["memory"] = "ram-32g-ddr4-ecc-2666"
+        await runner._refresh_listings(task, waiting, plans, 8, True)
+        check("prelisting: listed exact configuration joins the shared feed", not waiting and len(plans) == 1 and subscribe.call_count == 1)
+
+
+asyncio.run(listing_check())
 print("\nALL PASS" if not FAILS else f"\n{len(FAILS)} FAILED: {FAILS}")
 sys.exit(1 if FAILS else 0)
