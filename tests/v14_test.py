@@ -51,9 +51,10 @@ def sends(fn):
 s, e = sends(lambda: N.send(UID, "ORDER_PLACED", "RISE-1 法国 GRA\n首期 €140.20 ≈ ¥1029", title="订单已提交 #987", link="https://www.ovh.com/x?orderId=987&a=<b>"))
 tg = [x for k, x in s if k == "tg"]; hk = [x for k, x in s if k == "hook"]
 check("notify: telegram + webhook both sent", len(tg) == 1 and len(hk) == 1, s)
-check("notify: category header in bold", tg and tg[0].startswith("<b>【提交订单通知】订单已提交 #987</b>"), tg)
+check("notify: Telegram uses a single bold title", tg and tg[0].startswith("<b>订单已提交 #987</b>\n\n"), tg)
 check("notify: link escaped in HTML", tg and "&amp;a=&lt;b&gt;" in tg[0], tg)
-check("notify: webhook payload has category/title/link", hk and hk[0]["category"] == "order" and hk[0]["title"] == "订单已提交 #987" and hk[0]["link"], hk)
+check("notify: webhook payload retains the category title and link", hk and hk[0]["category"] == "order" and hk[0]["title"] == "订单已提交 #987"
+      and hk[0]["text"].startswith("【提交订单通知】订单已提交 #987") and hk[0]["link"], hk)
 
 with SessionLocal() as db:
     ns = db.get(NotifySetting, UID); ns.notify_paid = False; db.commit()
@@ -74,7 +75,8 @@ check("notify: errors never contain the bot token", errs and all(TOKEN not in x 
 N.httpx.post = fake_tg
 
 s, errs = sends(lambda: N.send_test(UID, "delivered"))
-check("notify: test send per category", any(k == "tg" and "【交付通知】" in x for k, x in s), s)
+check("notify: delivered test uses the production sections", any(k == "tg" and "已交付 · RISE-1" in x
+      and "<b>OVH 登记带宽</b>" in x and "这是一条测试消息" in x for k, x in s), s)
 
 # ------------------------------------------------------------------ SSRF guard
 for url in ["http://127.0.0.1/x", "http://169.254.169.254/latest/meta-data", "http://[::1]/", "http://[::ffff:127.0.0.1]/",
@@ -143,7 +145,8 @@ def step(status, **kw):
 r, o, tg = step("notPaid")
 check("tracker: notPaid -> no notification, rescheduled", not tg and o.next_check is not None and o.paid_at is None, (r, tg))
 r, o, tg = step("checking")
-check("tracker: paid -> 付款通知 once", len(tg) == 1 and "【付款通知】" in tg[0] and o.paid_at is not None, tg)
+check("tracker: paid notification contains the current order and CNY amount",
+      len(tg) == 1 and tg[0].startswith("<b>已付款 · ") and "#555" in tg[0] and "≈ ¥" in tg[0] and o.paid_at is not None, tg)
 with SessionLocal.begin() as db:
     legacy = db.get(Order, OID)
     legacy.status = legacy.track_state = "delivered"
@@ -163,7 +166,8 @@ r, o, tg = step("delivered", servers=[FakeTrack.domain], deny_servers=False, dom
 check("tracker: never guesses a server from the account inventory", not tg and not o.server_name and o.track_state == "tracking")
 r, o, tg = step("delivered", servers=["ns1001.ip-203-0-113.eu"], domain="ns1001.ip-203-0-113.eu")
 spec = json.loads(o.spec_json or "{}")
-check("tracker: delivered -> 交付通知 identifies OVH records and official configuration", len(tg) == 1 and "【交付通知】" in tg[0] and "OVH 硬件记录" in tg[0] and "官方配置" in tg[0], tg)
+check("tracker: delivery card identifies OVH records and catalog configuration",
+      len(tg) == 1 and tg[0].startswith("<b>已交付 · ") and "OVH 硬件记录" in tg[0] and "目录配置" in tg[0], tg)
 check("tracker: linked by order detail domain", spec.get("server") == "ns1001.ip-203-0-113.eu" and spec.get("linkedBy") == "订单明细", spec.get("linkedBy"))
 check("tracker: delivery includes directional public limits", tg and "上行 500 Mbps · 下行 10 Gbps" in tg[0]
       and spec.get("publicBandwidth", {}).get("bandwidthOut") == "500 Mbps", tg)

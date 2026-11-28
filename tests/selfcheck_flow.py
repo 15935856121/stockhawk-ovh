@@ -26,7 +26,7 @@ def check(name, cond, extra=""):
 SENT = []
 class R:
     status_code = 200
-    def json(self): return {}
+    def json(self): return {"ok": True, "result": {"message_id": 1}}
 N.httpx.post = lambda url, json=None, timeout=None: (SENT.append(("tg", json)), R())[1]
 N.post_json = lambda url, payload, **k: (SENT.append(("hook", payload)), R())[1]
 def cats(): return [p["category"] for k, p in SENT if k == "hook"]
@@ -138,8 +138,13 @@ with TestClient(app, base_url=B) as c:
         tg = [x for k, x in SENT if k == "tg"]
         check(f"[{mode}] Telegram restock card and categorized HTML notifications",
               tg and all(x["parse_mode"] == "HTML" for x in tg)
-              and tg[0]["text"].startswith("<b>OVH 补货通知</b>")
-              and all(x["text"].startswith("<b>【") for x in tg[1:]), tg[:2])
+              and tg[0]["text"].startswith("<b>补货 · RISE-1</b>")
+              and all(x["text"].startswith("<b>") for x in tg[1:]), tg[:2])
+        if mode != "dry":
+            card = next((x["text"] for x in tg if x["text"].startswith("<b>已下单 · ")), "")
+            payment = "待手动付款" if mode == "order" else "等待自动扣款确认"
+            check(f"[{mode}] order card shows model, amount, payment mode and progress",
+                  "RISE-1" in card and "≈ ¥" in card and payment in card and "1/1" in card, card)
 
     # ---- 4. payment + delivery tracking (order-only mode: user pays later in OVH)
     oid_row = RESULTS.get("order")

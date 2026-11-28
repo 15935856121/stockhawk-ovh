@@ -5,7 +5,6 @@ Categories (each switchable per user): stock 有货 / order 提交订单 / paid 
 from __future__ import annotations
 
 import datetime as dt
-import html
 import logging
 import re
 import threading
@@ -17,8 +16,9 @@ from .db import SessionLocal
 from .models import NotifySetting, User
 from .netguard import Blocked, post_json
 from .security import dec
-from .i18n import T, TDict, lang_scope, norm, relang, tr
+from .i18n import T, TDict, lang_scope, norm, relang
 from . import stockcard
+from .telegram_message import TelegramCard
 
 log = logging.getLogger("notify")
 
@@ -179,25 +179,27 @@ def mark_sold(ref: str, ts: float | None = None, wait: float = 30.0) -> list[str
     with lang_scope(c["lang"]):
         tg, _plain, _kb = stockcard.render(c["info"], sold_at=_local(ts or time.time()))
     _res, err = tg_call(c["token"], "editMessageText", {"chat_id": c["chat"], "message_id": c["mid"], "text": tg,
-                                                       "parse_mode": "HTML", "disable_web_page_preview": True})
+                                                       "parse_mode": "HTML", "disable_web_page_preview": True,
+                                                       "reply_markup": {"inline_keyboard": []}})
     if err:
         log.warning("notify card edit user=%s: %s", c.get("user"), err)
         return [err]
     return []
 
 
-def format_message(category: str, title: str, lines: list[str], link: str | None = None) -> tuple[str, str]:
+def format_message(category: str, title: str, lines: list[str], link: str | None = None,
+                   *, card: TelegramCard | None = None) -> tuple[str, str]:
     """-> (telegram HTML, plain text)"""
     head = T("【{0}】{1}", CATEGORIES.get(category, T("通知")), title)
     plain = "\n".join([head, *lines] + ([link] if link else []))
-    tg = "\n".join([f"<b>{html.escape(head)}</b>", *(html.escape(x) for x in lines)]
-                   + ([T("<a href=\"{0}\">打开链接</a>", html.escape(link, quote=True))] if link else []))
-    return tg, plain
+    card = card or TelegramCard(title, notes=tuple(lines))
+    label = T("查看 OVH 订单") if category in ("order", "paid", "delivered") else T("打开链接")
+    return card.render(link=link, link_label=label), plain
 
 
 def send(user_id: int, event: str, text: str, data: dict | None = None, *, title: str = "",
          link: str | None = None, dedupe_key: str | None = None, category: str | None = None,
-         force: bool = False) -> list[str]:
+         force: bool = False, card: TelegramCard | None = None) -> list[str]:
     """Blocking send; returns error strings (empty = sent, skipped by a switch, or nothing configured)."""
     cat = category or EVENT_CATEGORY.get(event, "system")
     errors: list[str] = []
@@ -218,12 +220,12 @@ def send(user_id: int, event: str, text: str, data: dict | None = None, *, title
     with lang_scope(lang):
         text, title = relang(text or "", lang), relang(title or "", lang)
         lines = [x for x in text.splitlines() if x.strip()]
-        tg, plain = format_message(cat, title or event, lines, link)
+        tg, plain = format_message(cat, title or event, lines, link, card=card)
         cat_name = CATEGORIES.get(cat)
     if token and chat:
         try:
             r = httpx.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                           json={"chat_id": chat, "text": tg[:4000], "parse_mode": "HTML", "disable_web_page_preview": True},
+                           json={"chat_id": chat, "text": tg, "parse_mode": "HTML", "disable_web_page_preview": True},
                            timeout=10)
             if r.status_code != 200:
                 desc = ""
@@ -276,4 +278,28 @@ def send_test(user_id: int, category: str) -> list[str]:
         return send_card(user_id, {**SAMPLE_CARD, "mode": T("这是一条测试消息")}, ref=f"test:{user_id}:{time.time()}", force=True)
     title, lines, link = dict.__getitem__(SAMPLES, category)   # untranslated ids; send() renders them in the notify language
     title, lines = T(title), [T(x) for x in lines]
-    return send(user_id, "TEST", "\n".join(lines), title=title, link=link, category=category, force=True)
+    return send(user_id, "TEST", "\n".join(lines), title=title, link=link, category=category, force=True,
+                card=sample_telegram_card(category))
+
+
+def sample_telegram_card(category: str) -> TelegramCard:
+    model = "RISE-1"
+    fields = ((T("订单号"), "#231890455"), (T("机房"), T("法国 GRA")), (T("首期含税"), "€140.20 (≈ ¥1029.36)"))
+    context = T("这是一条测试消息")
+    if category == "order":
+        return TelegramCard(T("已下单 · {0}", model), fields + (
+            (T("配置"), "32 GB · 2×512 GB NVMe"),
+            (T("付款状态"), T("待手动付款")), (T("任务进度"), "1/1"),
+        ), context=context)
+    if category == "paid":
+        return TelegramCard(T("已付款 · {0}", model), fields + (
+            (T("OVH 状态"), T("交付中")),
+        ), context=context)
+    if category == "delivered":
+        return TelegramCard(T("已交付 · {0}", model), fields + (
+            (T("服务器"), "ns3141592.ip-203-0-113.eu"), ("IP", "203.0.113.18"),
+            (T("OVH 硬件记录"), "Intel Xeon-E 2386G · 64 GB · 2×512 GB NVMe"),
+            (T("OVH 登记带宽"), T("上行 {0} · 下行 {1}", "1 Gbps", "1 Gbps")),
+            (T("目录配置"), "Intel Xeon-E 2386G · 32 GB · 2×512 GB NVMe"),
+        ), (T("OVH 记录显示升级"), T("内存 32 GB → 64 GB")), context)
+    return TelegramCard(T("任务 #3 已完成"), notes=(T("已达到最大下单数 1，任务结束"),), context=context)

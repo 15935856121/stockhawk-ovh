@@ -1,22 +1,10 @@
-"""Telegram restock card: one HTML message per matching stock event, edited to strikethrough when it sells out.
-
-    <b>OVH 补货通知</b>                     (English: OVH Restock)
-    KS-LE-B 补货了（仅提醒）
-    (blank)
-    产品：KS-LE-B | Intel Xeon-E 2274G
-    CPU / 内存 / 存储 / 机房：rbx（鲁贝 Roubaix） / 库存：1小时内有货 - 低库存 / 价格：€25.99/月（≈ ¥215.30） / 安装费
-    (blank)
-    检测时间：2026-11-21 15:04:05
-  + inline URL buttons: OVH express order page for the plan (task subsidiary, datacenter preselected) + product page.
-Sold out => the same message is edited: body in <s>…</s> + "已被抢完：<time>" (buttons removed).
-All text is HTML-escaped; rendering happens inside the notification language scope (T() = Chinese ids -> English)."""
+"""Restock cards with OVH order links and an edit when matching stock sells out."""
 from __future__ import annotations
 
-import html
 import os
-import urllib.parse
 
-from .i18n import T, TDict
+from .i18n import T, TDict, ljoin
+from .telegram_message import TelegramCard
 
 AV_TEXT = TDict({"1H-high": "1小时内有货 - 库存充足", "1H-low": "1小时内有货 - 低库存", "24H": "24小时内交付",
                  "72H": "72小时内交付", "240H": "约10天交付", "480H": "约20天交付", "comingSoon": "即将上架",
@@ -79,21 +67,24 @@ def _money(sym: str, v) -> str:
 def render(info: dict, sold_at: str | None = None) -> tuple[str, str, list[list[dict]]]:
     """info: name, cpu, memory, storage, dc, city, availability, sym, price, setup, cny_price, mode, task, detected,
     links=[(label,url)]. -> (telegram HTML, plain text, inline_keyboard)"""
-    e = lambda s: html.escape(str(s or ""), quote=False)
     title = T("OVH 补货通知")
+    name = info.get("name") or T("独立服务器")
     head = T("{0} 补货了", info.get("name") or "") + (T("（{0}）", info["mode"]) if info.get("mode") else "")
     av = info.get("availability") or "unknown"
     price = _money(info.get("sym", "€"), info.get("price"))
+    monthly = (T("{0}/月", price) if info.get("price") is not None else "–") + (T("（{0}）", info["cny_price"]) if info.get("cny_price") else "")
+    setup = T("免费") if info.get("setup") == 0 else _money(info.get("sym", "€"), info.get("setup"))
+    dc = info.get("dc") or ""
     rows = [
         (T("产品"), (info.get("name") or "") + (f" | {info['cpu']}" if info.get("cpu") else "")),
         ("CPU", info.get("cpu") or "–"),
         (T("内存"), info.get("memory") or "–"),
         (T("存储"), info.get("storage") or "–"),
-        (T("机房"), (info.get("dc") or "").lower() + (T("（{0}）", info["city"]) if info.get("city") else "")),
+        (T("机房"), dc.lower() + (T("（{0}）", info["city"]) if info.get("city") else "")),
         *([(T("其他有货机房"), info["others"])] if info.get("others") else []),
         (T("库存"), AV_TEXT.get(av, av)),
-        (T("价格"), (T("{0}/月", price) if info.get("price") is not None else "–") + (T("（{0}）", info["cny_price"]) if info.get("cny_price") else "")),
-        (T("安装费"), (T("免费") if info.get("setup") == 0 else _money(info.get("sym", "€"), info.get("setup")))),
+        (T("价格"), monthly),
+        (T("安装费"), setup),
     ]
     if info.get("cart"):
         rows.append((None, str(info["cart"]).strip()))
@@ -103,14 +94,26 @@ def render(info: dict, sold_at: str | None = None) -> tuple[str, str, list[list[
     tail.append((T("检测时间"), info.get("detected") or ""))
     sep = T("：")
     body_plain = [head, ""] + [f"{k}{sep}{v}" if k else str(v) for k, v in rows] + [""] + [f"{k}{sep}{v}" if k else str(v) for k, v in tail]
-    body_html = ([e(head), ""] + [f"<b>{e(k)}</b>{e(sep)}{e(v)}" if k else e(v) for k, v in rows] + [""]
-                 + [f"{e(k)}{e(sep)}{e(v)}" if k else e(v) for k, v in tail])
+    context = ljoin("\n", [part for part in (
+        ljoin(" · ", [part for part in (info.get("task"), info.get("mode")) if part]),
+        T("检测时间：{0}", info["detected"]) if info.get("detected") else "",
+    ) if part])
+    fields = (
+        (T("机房"), " · ".join(part for part in (dc.upper(), info.get("city")) if part)),
+        (T("库存"), AV_TEXT.get(av, av)),
+        (T("价格"), monthly),
+        (T("安装费"), setup),
+        ("CPU", info.get("cpu") or "–"),
+        (T("内存"), info.get("memory") or "–"),
+        (T("存储"), info.get("storage") or "–"),
+        (T("其他有货机房"), info.get("others") or ""),
+    )
+    card = TelegramCard(T("已售罄 · {0}", name) if sold_at else T("补货 · {0}", name), fields,
+                        (info["cart"],) if info.get("cart") else (), context)
     if sold_at:
-        html_text = f"<b>{e(title)}</b>\n<s>" + "\n".join(body_html) + f"</s>\n\n<b>{e(T('已被抢完：{0}', sold_at))}</b>"
         plain = "\n".join([title, *body_plain, "", T("已被抢完：{0}", sold_at)])
         kb: list[list[dict]] = []
     else:
-        html_text = f"<b>{e(title)}</b>\n" + "\n".join(body_html)
         plain = "\n".join([title, *body_plain])
         kb = [[{"text": lab, "url": url}] for lab, url in (info.get("links") or [])]
-    return html_text[:4000], plain, kb
+    return card.render(sold_at=sold_at or ""), plain, kb

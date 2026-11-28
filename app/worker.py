@@ -17,6 +17,7 @@ import time
 
 from sqlalchemy import delete, select, func
 
+from .account import ORDER_STATUS_CN
 from .catalog import get_catalog, cur_symbol
 from .config import DATA_DIR, LOG_KEEP_PER_TASK, MIN_POLL_INTERVAL
 from .db import SessionLocal
@@ -28,6 +29,7 @@ from .poller import hub
 from .security import dec
 from . import ovh_engine as E
 from .i18n import T, ljoin, set_lang, tr
+from .telegram_message import TelegramCard
 
 log = logging.getLogger("worker")
 FAIL_LIMIT, BACKOFF_S = 3, 45
@@ -124,22 +126,23 @@ class TaskRunner:
 
     # ------------------------------------------------------------ helpers
     def L(self, marker: str, msg: str = "", *, notify: bool = True, title: str = "", text: str | None = None,
-          link: str | None = None, dedupe: str | None = None) -> None:
+          link: str | None = None, dedupe: str | None = None, card: TelegramCard | None = None) -> None:
         tlog(self.task_id, marker, msg)
         if notify and marker in IMPORTANT and marker != "TEST":
-            self._notify(marker, text if text is not None else msg, title=title, link=link, dedupe=dedupe)
+            self._notify(marker, text if text is not None else msg, title=title, link=link, dedupe=dedupe, card=card)
 
     @property
     def label(self) -> str:
         return T("任务 #{0}", self.task_id) + (f" {self.t.name}" if getattr(self, "t", None) and self.t.name else "")
 
-    def _notify(self, marker, msg, title="", link=None, dedupe=None):
+    def _notify(self, marker, msg, title="", link=None, dedupe=None, card=None):
         default_titles = {"PENDING_CONFIRM": T("结账结果不确定，请人工确认"), "AUTH_FAIL": T("OVH 密钥被拒绝"), "DONE": T("任务已完成"),
                           "ORDER_OVER_CAP": T("订单金额超过上限"), "ORDER_UNPAID": T("订单未付款"), "STOCK_FOUND": T("匹配到库存"),
                           "ORDER_PAID": T("订单已付款"), "ORDER_PLACED": T("订单已提交")}
         title = title or default_titles.get(marker, marker)
         threading.Thread(target=notify_send, args=(self.t.user_id, marker, self.label + "\n" + msg),
-                         kwargs={"title": title, "link": link, "dedupe_key": dedupe}, daemon=True).start()
+                         kwargs={"title": title, "link": link, "dedupe_key": dedupe,
+                                 "card": card or TelegramCard(title, notes=(msg,), context=self.label)}, daemon=True).start()
 
     # ------------------------------------------------------------ restock cards (Telegram: send, strike through when sold out)
     def _price(self, p: dict, pick: dict) -> tuple[float | None, float | None]:
@@ -626,12 +629,25 @@ class TaskRunner:
                                               detail={**{k: v for k, v in res.info.items() if k != "raw"},
                                                       "timingsMs": timings, "couponStatus": coupon_status})
                 cny = T("（{0}）", c) if (c := fx_cny(total, self.cur)) else ""
+                order_fields = (
+                    (T("订单号"), f"#{oid}" if oid else ""),
+                    (T("机房"), E.dc_label(pick["dc"])),
+                    (T("首期含税"), E.fmt_price(total, self.sym) + cny if total is not None else ""),
+                    (T("配置"), ljoin(" · ", [part for part in (
+                        p.get("cpu"), E.short_ram(pick["memory"]), E.short_disk(pick["storage"]),
+                    ) if part])),
+                )
+                coupon_note = T("OVH 拒绝优惠码，本单使用原价。") if coupon_status == "rejected" else ""
                 self.L("ORDER_PLACED", T("{0} orderId={1} 首期含税 {2} 结账耗时 {3}ms 链接 {4}", desc, oid, E.fmt_price(total, self.sym), res.info.get('checkout_ms'), url),
                        title=T("订单已提交 #{0}", oid), link=url,
                        text=ljoin("\n", [desc, T("首期含税 {0}{1}", E.fmt_price(total, self.sym), cny),
                                         T("付款方式：自动扣款中…") if t.auto_pay else T("付款方式：只下单不付款，请尽快到 OVH 付款（点下方链接）"),
                                         T("本任务已下单 {0}/{1}", orders_done, t.max_orders),
-                                        T("OVH 拒绝优惠码，本单使用原价。") if coupon_status == "rejected" else ""]))
+                                        coupon_note]),
+                       card=TelegramCard(T("已下单 · {0}", p["label"]), order_fields + (
+                           (T("付款状态"), T("等待自动扣款确认") if t.auto_pay else T("待手动付款")),
+                           (T("任务进度"), f"{orders_done}/{t.max_orders}"),
+                       ), (coupon_note,), self.label))
                 if spec.price_cap is not None and (total is None or total > spec.price_cap):
                     self.L("ORDER_OVER_CAP", T("订单 {0} 首期 {1} 对比上限 {2}，请检查", oid, total, spec.price_cap))
                 if t.auto_pay and oid:
@@ -647,11 +663,17 @@ class TaskRunner:
                             db.commit()
                     if st in E.PAID:
                         self.L("ORDER_PAID", T("订单 {0} 已扣款，状态 {1}", oid, st), title=T("订单 #{0} 已付款", oid),
-                               text=T("{0}\n首期含税 {1}{2}\n自动扣款成功，等待 OVH 交付（交付后会再通知你）", desc, E.fmt_price(total, self.sym), cny))
+                               text=T("{0}\n首期含税 {1}{2}\n自动扣款成功，等待 OVH 交付（交付后会再通知你）", desc, E.fmt_price(total, self.sym), cny),
+                               card=TelegramCard(T("已付款 · {0}", p["label"]), order_fields + (
+                                   (T("OVH 状态"), ORDER_STATUS_CN.get(st, st)),
+                               ), context=self.label))
                     else:
                         self.L("ORDER_UNPAID", T("订单 {0} 状态 {1}，自动扣款未确认，请立即手动付款: {2}", oid, st, url),
                                title=T("订单 #{0} 自动扣款未成功", oid), link=url,
-                               text=T("{0}\nOVH 状态 {1}，请立即到 OVH 手动付款", desc, st))
+                               text=T("{0}\nOVH 状态 {1}，请立即到 OVH 手动付款", desc, st),
+                               card=TelegramCard(T("付款待确认 · {0}", p["label"]), order_fields + (
+                                   (T("OVH 状态"), ORDER_STATUS_CN.get(st, st) if st else T("未知")),
+                               ), (T("请先在 OVH 核对付款状态，再决定是否手动付款。"),), self.label))
                 else:
                     self.L("ORDER_UNPAID", T("只下单不付款：订单 {0} 已提交，请尽快到 OVH 手动付款: {1}", oid, url), notify=False)
                 if orders_done >= t.max_orders:  # max_orders counts across all plans of this task

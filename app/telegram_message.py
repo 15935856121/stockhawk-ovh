@@ -1,0 +1,54 @@
+"""Plain event data rendered as Telegram's supported HTML."""
+from dataclasses import dataclass
+from html import escape
+
+from .i18n import T, get_lang, relang
+
+MAX_MESSAGE = 4000
+
+
+def _text(value: str, limit: int) -> str:
+    value = relang(value, get_lang()).strip()
+    return escape(value if len(value) <= limit else value[:limit - 1].rstrip() + "…", quote=False)
+
+
+@dataclass(frozen=True, slots=True)
+class TelegramCard:
+    title: str
+    fields: tuple[tuple[str, str], ...] = ()
+    notes: tuple[str, ...] = ()
+    context: str = ""
+
+    def render(self, *, link: str | None = None, link_label: str = "", sold_at: str = "") -> str:
+        heading = f"<b>{_text(self.title, 180)}</b>"
+        separator = escape(T("："), quote=False)
+        rows = [
+            f"<b>{_text(label, 45)}</b>{separator}{_text(value, 500)}"
+            for label, value in self.fields if value
+        ]
+        notes = [_text(note, 1800) for note in self.notes if note]
+        if notes:
+            if rows:
+                rows.append("")
+            rows.extend(notes)
+        if sold_at:
+            rows = [f"<s>{row}</s>" if row else "" for row in rows]
+        footer = []
+        if self.context:
+            footer.append(f"<i>{_text(self.context, 220)}</i>")
+        if sold_at:
+            footer.append(_text(T("售罄时间：{0}", sold_at), 120))
+        if link and link_label:
+            href = escape(link, quote=True)
+            if href.startswith(("https://", "http://")) and len(href) < 1500:
+                footer.append(f'<a href="{href}">{_text(link_label, 100)}</a>')
+        tail = "\n\n" + "\n".join(footer) if footer else ""
+        available = MAX_MESSAGE - len(heading) - len(tail) - 5
+        body = []
+        for row in rows:
+            if len(row) > available:
+                body.append("…")
+                break
+            available -= len(row) + 1
+            body.append(row)
+        return heading + ("\n\n" + "\n".join(body) if body else "") + tail

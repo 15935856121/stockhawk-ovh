@@ -19,6 +19,7 @@ from app.models import NotifySetting, User  # noqa: E402
 from app.security import enc  # noqa: E402
 from app import notify, stockcard, worker  # noqa: E402
 from app.i18n import T  # noqa: E402
+from app.telegram_message import TelegramCard  # noqa: E402
 auto_migrate()
 TOKEN = "123456:" + "A" * 35
 with SessionLocal() as db:
@@ -63,17 +64,17 @@ txt = p["text"]
 print(txt)
 ok("HTML parse mode, chat id from settings", p["parse_mode"] == "HTML" and p["chat_id"] == "42")
 lines = txt.split("\n")
-ok("bold title line 'OVH Restock'", lines[0] == "<b>OVH Restock</b>", lines[0])
-ok("headline then blank line", "back in stock" in lines[1] and lines[2] == "", lines[:3])
+ok("model and event share one bold title", lines[0] == "<b>Restock · KS-LE-B &lt;beta&gt; &amp; co</b>", lines[0])
+ok("datacenter and availability appear immediately below the title", lines[1] == "" and lines[2].startswith("<b>Datacenter</b>") and lines[3].startswith("<b>Stock</b>"), lines[:4])
 ok("no emoji icons", not EMOJI.search(txt))
 ok("text is HTML-escaped", "&lt;beta&gt; &amp; co" in txt and "<beta>" not in txt)
-for lab in ("Product", "CPU", "RAM", "Storage", "Datacenter", "Stock", "Price", "Setup fee"):
+for lab in ("CPU", "RAM", "Storage", "Datacenter", "Stock", "Price", "Setup fee"):
     ok(f"field line: {lab}", any(l.startswith(f"<b>{lab}</b>: ") for l in lines), lab)
-ok("product line = name | CPU", "<b>Product</b>: KS-LE-B &lt;beta&gt; &amp; co | Intel Xeon-E 2274G" in lines)
-ok("datacenter = code (city)", "<b>Datacenter</b>: rbx (Roubaix)" in lines, [l for l in lines if "Datacenter" in l])
+ok("model shown once", txt.count("KS-LE-B") == 1)
+ok("datacenter shows code and city", "<b>Datacenter</b>: RBX · Roubaix" in lines, [l for l in lines if "Datacenter" in l])
 ok("availability human readable", "<b>Stock</b>: Within 1 hour - low stock" in lines)
 ok("price per month + CNY, setup free", "<b>Price</b>: €25.99/month (≈ ¥190.82)" in lines and "<b>Setup fee</b>: Free" in lines)
-ok("detected time in APP_TZ after a blank line", lines[-1] == "Detected at: 2026-11-21 23:04:05" and "" in lines[-4:], lines[-3:])
+ok("detected time in APP_TZ after a blank line", lines[-1] == "Detected at: 2026-11-21 23:04:05</i>" and "" in lines[-4:], lines[-3:])
 ok("English everywhere (no CJK)", not re.search(r"[\u4e00-\u9fff]", re.sub(r"≈ ¥", "", txt)), txt)
 kb = p["reply_markup"]["inline_keyboard"]
 ok("inline keyboard: order + product page buttons", len(kb) == 2 and kb[0][0]["text"] == "Order now (IE)" and kb[1][0]["text"] == "OVH product page", kb)
@@ -88,10 +89,11 @@ calls.clear()
 errs = notify.mark_sold("t:1", ts=1795273800.0)
 ok("sold out: one editMessageText call", errs == [] and [c[1] for c in calls] == ["editMessageText"], calls)
 e = calls[0][2]
-ok("edit targets the original chat + message id", e["chat_id"] == "42" and e["message_id"] == p and False or (e["chat_id"] == "42" and e["message_id"] == 100), e)
-ok("edited body struck through, title kept bold", e["text"].startswith("<b>OVH Restock</b>\n<s>") and "</s>" in e["text"], e["text"][:80])
-ok("sold-out line appended with time", e["text"].endswith("<b>Sold out at 2026-11-21 23:10:00</b>"), e["text"][-60:])
-ok("buttons removed on sold out", "reply_markup" not in e)
+ok("edit targets the original chat + message id", e["chat_id"] == "42" and e["message_id"] == 100, e)
+ok("sold-out title replaces restock title and old fields are struck through",
+   e["text"].startswith("<b>Sold out · KS-LE-B") and "<s><b>Datacenter</b>" in e["text"], e["text"][:100])
+ok("sold-out line appended with time", e["text"].endswith("Sold out at: 2026-11-21 23:10:00"), e["text"][-60:])
+ok("buttons explicitly cleared on sold out", e["reply_markup"] == {"inline_keyboard": []})
 calls.clear()
 ok("second mark_sold is a no-op", notify.mark_sold("t:1") == [] and calls == [])
 
@@ -107,11 +109,17 @@ ok("restock with a new key -> new message", [c[1] for c in calls] == ["sendMessa
 calls.clear()
 notify.send_card(2, {**info, "name": "KS-LE-B"}, ref="z:1", dedupe_key="z1")
 zt = calls[0][2]["text"]; print(zt)
-ok("zh: title / fields in Chinese", zt.startswith("<b>OVH 补货通知</b>\nKS-LE-B 补货了（仅提醒）") and "<b>机房</b>：rbx（鲁贝 Roubaix）" in zt
+ok("zh: title / fields in Chinese", zt.startswith("<b>补货 · KS-LE-B</b>") and "<b>机房</b>：RBX · 鲁贝 Roubaix" in zt and "Task #3 · 仅提醒" in zt
    and "<b>库存</b>：1小时内有货 - 低库存" in zt and "<b>价格</b>：€25.99/月（≈ ¥190.82）" in zt, zt)
 ok("zh: order button label", calls[0][2]["reply_markup"]["inline_keyboard"][0][0]["text"] == "立即下单（IE）")
 calls.clear(); notify.mark_sold("z:1", ts=1795273800.0)
-ok("zh: sold-out line", calls[0][2]["text"].endswith("<b>已被抢完：2026-11-21 23:10:00</b>"))
+ok("zh: sold-out line", calls[0][2]["text"].endswith("售罄时间：2026-11-21 23:10:00"))
+
+long = TelegramCard("Long & escaped", (("OVH", "<&>" * 800),) * 10, context="Task #3")
+long_message = long.render(link="https://example.test/order?x=1&y=2", link_label="View order")
+ok("long Telegram message retains intact tags and order link within the limit",
+   len(long_message) <= 4000 and long_message.endswith('href="https://example.test/order?x=1&amp;y=2">View order</a>')
+   and long_message.count("<b>") == long_message.count("</b>"))
 
 # Telegram error never leaks the token
 notify.httpx.post = lambda url, json=None, timeout=None: R({"ok": False, "description": f"bad {TOKEN}"}, 400)

@@ -1,61 +1,88 @@
-"""Render the Telegram restock card (normal + sold-out edit, EN + ZH) into a Telegram-like mock and screenshot it.
-python tests/tg_card_preview.py OUT_DIR"""
-import html, os, sys, tempfile
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-sys.path.insert(0, ROOT)
+"""Capture desktop and mobile mockups from the actual Telegram renderers."""
+import html
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SECRET_KEY", "preview-" + "k" * 40)
-os.environ["DATA_DIR"] = tempfile.mkdtemp()
-from app import stockcard, notify, labels  # noqa: E402
-from app.i18n import T, lang_scope, relang  # noqa: E402
-from app.dcmap import SITES  # noqa: E402
-from app.ovh_engine import dc_label  # noqa: E402
+DATA = tempfile.TemporaryDirectory(prefix="stockhawk-telegram-preview-")
+os.environ["DATA_DIR"] = DATA.name
+
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp"
+from app import labels, notify, stockcard  # noqa: E402
+from app.dcmap import SITES  # noqa: E402
+from app.i18n import T, lang_scope  # noqa: E402
+from app.ovh_engine import dc_label  # noqa: E402
+
+CSS = """
+  *{box-sizing:border-box}
+  body{margin:0;background:#eef1f5;color:#192235;font:15px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+  main{max-width:1260px;margin:auto;padding:28px 24px 36px}
+  header{margin-bottom:20px}
+  h1{margin:0;font-size:26px;letter-spacing:-.02em}
+  header p{margin:4px 0 0;color:#4b596d}
+  .messages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
+  .message{min-width:0}
+  .bubble{padding:16px;border:1px solid #d9dfe9;border-radius:14px;background:#fff;overflow-wrap:anywhere}
+  .bubble>b:first-child{font-size:16px}
+  .bubble i{font-size:13px;color:#4b596d;font-style:normal}
+  .bubble s{color:#526077}
+  .bubble a{color:#165a9a;font-weight:650;text-underline-offset:3px}
+  .actions{display:grid;gap:4px;margin-top:5px}
+  .key{border:1px solid #c0d3ec;border-radius:8px;background:#e4eefb;color:#1a4f84;text-align:center;padding:8px;font-weight:600}
+  @media(max-width:900px){.messages{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:600px){main{padding:18px 12px 24px}.messages{grid-template-columns:1fr;gap:14px}}
+"""
 
 
-def card(lang, sold):
-    with lang_scope(lang):
-        i = relang({**notify.SAMPLE_CARD, "mode": T("仅提醒"), "task": "Task #3" if lang == "en" else "任务 #3"}, lang)
-        i["memory"] = labels.ram_label(i["memory_code"]); i["storage"] = labels.disk_label(i["storage_code"])
-        i["city"] = SITES["rbx"][0]; i["others"] = dc_label("gra"); i["detected"] = "2026-11-21 23:04:05"
-        i["links"] = stockcard.order_links(**i["order"])
-        h, _, kb = stockcard.render(i, sold_at="2026-11-21 23:10:12" if sold else None)
-        return str(h), kb
+def stock_preview(sold=False):
+    info = {**notify.SAMPLE_CARD, "mode": T("仅提醒"), "task": T("任务 #{0}", 3)}
+    info.update(memory=labels.ram_label(info["memory_code"]), storage=labels.disk_label(info["storage_code"]),
+                city=SITES["rbx"][0], others=dc_label("gra"), detected="2026-11-21 23:04:05",
+                links=stockcard.order_links(**info["order"]))
+    message, _, keyboard = stockcard.render(info, sold_at="2026-11-21 23:10:12" if sold else None)
+    return message, keyboard
 
 
-def bubble(h, kb):
-    keys = "".join(f'<div class="k">{html.escape(str(b["text"]))} <span>↗</span></div>' for row in kb for b in row)
-    return f'<div class="msg"><div class="b">{h.replace(chr(10), "<br>")}<div class="t">23:04</div></div><div class="kb">{keys}</div></div>'
-
-
-CSS = """body{margin:0;font:15px/1.38 -apple-system,'Segoe UI',Roboto,'Noto Sans CJK SC',sans-serif;background:#0e1621;color:#f5f5f5}
-.wrap{display:flex;gap:28px;padding:26px;background:linear-gradient(#0e1621,#17212b)}.col{width:430px}
-h3{font:600 13px sans-serif;color:#7f91a4;margin:0 0 10px;text-transform:uppercase;letter-spacing:.06em}
-.hdr{display:flex;align-items:center;gap:10px;margin-bottom:14px}.av{width:38px;height:38px;border-radius:50%;background:#0b1630;padding:5px;box-sizing:border-box}
-.hdr b{display:block}.hdr small{color:#7f91a4}
-.msg{max-width:420px}.b{background:#182533;border-radius:14px 14px 14px 4px;padding:9px 12px 20px;position:relative;word-wrap:break-word}
-.b s{color:#9aa7b4}.t{position:absolute;right:10px;bottom:4px;font-size:12px;color:#6d7f8f}
-.kb{display:grid;gap:4px;margin-top:4px}.k{background:rgba(24,37,51,.75);border-radius:8px;text-align:center;padding:9px;font-weight:500;font-size:14px}
-.k span{float:right;font-size:11px;color:#8ea4b8}"""
-
-
-import base64
-AV = base64.b64encode(open(os.path.join(ROOT, "app/static/brand/stockhawk-icon.svg"), "rb").read()).decode()
+def bubble(message, keyboard):
+    buttons = "".join(f'<div class="key">{html.escape(button["text"])}</div>' for row in keyboard for button in row)
+    return (f'<article class="message"><div class="bubble">{message.replace(chr(10), "<br>")}</div>'
+            f'<div class="actions">{buttons}</div></article>')
 
 
 def page(lang):
-    a, b = card(lang, False), card(lang, True)
-    lab = ("New restock alert", "Edited when sold out") if lang == "en" else ("补货提醒", "售罄后自动编辑原消息")
-    cols = "".join(f'<div class="col"><h3>{l}</h3><div class="hdr"><img class="av" src="data:image/svg+xml;base64,{AV}"><div><b>StockHawk</b><small>bot</small></div></div>{bubble(*c)}</div>'.replace('{AV}', AV)
-                   for l, c in ((lab[0], a), (lab[1], b)))
-    return f"<!doctype html><meta charset=utf-8><style>{CSS}</style><div class=wrap>{cols}</div>"
+    with lang_scope(lang):
+        orders = []
+        for category in ("order", "paid", "delivered", "system"):
+            title, lines, link = notify.SAMPLES[category]
+            message, _ = notify.format_message(category, title, lines, link, card=notify.sample_telegram_card(category))
+            orders.append((message, []))
+        messages = [stock_preview(), *orders[:2], stock_preview(sold=True), *orders[2:]]
+        title = "Telegram 频道通知预览" if lang == "zh" else "Telegram channel previews"
+        subtitle = "StockHawk · 模拟数据" if lang == "zh" else "StockHawk · Sample data"
+        content = "".join(bubble(*example) for example in messages)
+    return (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+            f'<title>{title}</title><style>{CSS}</style><main><header><h1>{title}</h1><p>{subtitle}</p></header>'
+            f'<div class="messages">{content}</div></main></html>')
 
 
-with sync_playwright() as p:
-    br = p.chromium.launch(executable_path="/usr/bin/google-chrome")
-    pg = br.new_page(viewport={"width": 960, "height": 700}, device_scale_factor=2)
-    for lang in ("en", "zh"):
-        pg.set_content(page(lang)); pg.locator(".wrap").screenshot(path=os.path.join(OUT, f"telegram-card-{lang}.png"))
-        print("wrote", f"telegram-card-{lang}.png")
-    br.close()
+if __name__ == "__main__":
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.gettempdir())
+    out.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome")
+        for width, languages, suffix in ((1220, ("zh", "en"), ""), (375, ("zh",), "-mobile")):
+            view = browser.new_page(viewport={"width": width, "height": 860}, device_scale_factor=2)
+            for lang in languages:
+                view.set_content(page(lang))
+                assert view.locator(".message").count() == 6
+                assert view.evaluate("document.documentElement.scrollWidth === innerWidth")
+                destination = out / f"telegram-card-{lang}{suffix}.png"
+                view.locator("main").screenshot(path=destination)
+                print("wrote", destination)
+            view.close()
+        browser.close()
