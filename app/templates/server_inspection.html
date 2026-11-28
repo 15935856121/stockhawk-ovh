@@ -3,7 +3,10 @@
 {% block title %}{{ sections[section] }} · {{ service_name }}{% endblock %}
 {% block content %}
 <div class="pagehead"><div><h1>{{ sections[section] }}</h1><p class="mono wrap"><span data-private>{{ service_name }}</span></p></div>
-  <a class="btn" href="{{ request.url_for('server_detail', endpoint=endpoint, name=service_name) }}">{{ _("返回服务器详情") }}</a>
+  <div class="row">
+    {% if section == 'maintenance' %}<a class="btn" href="{{ request.url_for('support_index', endpoint=endpoint) }}?server={{ service_name|urlencode }}#new-ticket">{{ _("为这台服务器开工单") }}</a>{% endif %}
+    <a class="btn" href="{{ request.url_for('server_detail', endpoint=endpoint, name=service_name) }}">{{ _("返回服务器详情") }}</a>
+  </div>
 </div>
 {{ server_switcher(endpoint, service_name, '/inspection?section=' ~ section) }}
 <nav class="row card" aria-label="{{ _("维护与网络选项") }}">

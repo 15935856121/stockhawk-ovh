@@ -280,6 +280,12 @@ def test_view_routes():
         page = client.get(server + "/inspection")
         check(page.status_code == 200 and "Datacenter maintenance fixture" in page.text and "2 min 5 sec" in page.text,
               "web: maintenance shows ongoing work and elapsed installation time")
+        support = client.get("/ovh/ovh-eu/support", params={"server": server.split("/")[-1]})
+        check(support.status_code == 200 and 'value="dedicated" selected' in support.text
+              and 'name="service_name" maxlength="253" value="ns3141592.ip-203-0-113.eu"' in support.text,
+              "web: opening a ticket from a dedicated server prepopulates the selected service")
+        check(client.get("/ovh/ovh-eu/support?server=unowned.example.test").status_code == 404,
+              "web: support prefilling rejects a server outside the account")
         page = client.get(server + "/inspection?section=options")
         check(page.status_code == 200 and all(s in page.text for s in (
             "ftpbackup.example.test", "backup-fixture", "198.51.100.128/28", "Add access rule")),

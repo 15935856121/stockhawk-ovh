@@ -6,6 +6,7 @@
 </div>
 <section class="card">
   <form method="get" action="{{ request.url_for('support_index', endpoint=endpoint) }}" class="row ovh-tools">
+    {% if server %}<input type="hidden" name="server" value="{{ server }}">{% endif %}
     <label for="ticket-query">{{ _("工单标题") }}</label><input id="ticket-query" type="search" name="q" value="{{ q }}" maxlength="160">
     <label for="ticket-status">{{ _("状态") }}</label><select id="ticket-status" name="status">
       <option value="">{{ _("全部") }}</option><option value="open"{% if status == 'open' %} selected{% endif %}>{{ _("处理中") }}</option>
@@ -20,18 +21,18 @@
   </table></div>{% elif not tickets.failed %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}
   {% if tickets.failed %}<p class="muted small">{{ _("有 {0} 条详情未能读取。", tickets.failed) }}</p>{% endif %}
   <div class="row">
-    {% if page > 1 %}<a class="btn sm" href="?page={{ page - 1 }}&amp;status={{ status }}&amp;q={{ q|urlencode }}">{{ _("上一页") }}</a>{% endif %}
-    {% if more %}<a class="btn sm" href="?page={{ page + 1 }}&amp;status={{ status }}&amp;q={{ q|urlencode }}">{{ _("下一页") }}</a>{% endif %}
+    {% if page > 1 %}<a class="btn sm" href="?page={{ page - 1 }}&amp;status={{ status }}&amp;q={{ q|urlencode }}{% if server %}&amp;server={{ server|urlencode }}{% endif %}">{{ _("上一页") }}</a>{% endif %}
+    {% if more %}<a class="btn sm" href="?page={{ page + 1 }}&amp;status={{ status }}&amp;q={{ q|urlencode }}{% if server %}&amp;server={{ server|urlencode }}{% endif %}">{{ _("下一页") }}</a>{% endif %}
   </div>
 </section>
 {% if not tickets.error %}
-<section class="card"><h2>{{ _("新建工单") }}</h2>
+<section class="card" id="new-ticket"><h2>{{ _("新建工单") }}</h2>
   <form method="post" action="{{ request.url_for('support_create', endpoint=endpoint) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="support-subject">{{ _("工单标题") }}</label><input id="support-subject" name="subject" maxlength="160" required>
     <div class="grid2"><label>{{ _("类别") }}<select name="category">{% for key in categories %}<option value="{{ key }}">{{ categories[key] }}</option>{% endfor %}</select></label>
-      <label>{{ _("产品") }}<select name="product"><option value="">–</option>{% for key in products %}<option value="{{ key }}">{{ products[key] }}</option>{% endfor %}</select></label></div>
-    <label for="support-service">{{ _("关联服务名") }}</label><input id="support-service" name="service_name" maxlength="253">
+      <label>{{ _("产品") }}<select name="product"><option value="">–</option>{% for key in products %}<option value="{{ key }}"{% if server and key == 'dedicated' %} selected{% endif %}>{{ products[key] }}</option>{% endfor %}</select></label></div>
+    <label for="support-service">{{ _("关联服务名") }}</label><input id="support-service" name="service_name" maxlength="253"{% if server %} value="{{ server }}" data-private{% endif %}>
     <label for="support-body">{{ _("工单正文") }}</label><textarea id="support-body" name="body" maxlength="8000" rows="5" required></textarea>
     <button class="primary" data-confirm="{{ _('向 OVH 提交这张工单？') }}">{{ _("提交工单") }}</button>
   </form>

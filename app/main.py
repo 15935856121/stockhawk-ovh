@@ -1512,16 +1512,18 @@ async def ovh_payment_submit(endpoint: str, order_id: int, request: Request, use
 
 
 @app.get("/ovh/{endpoint}/support", response_class=HTMLResponse)
-async def support_index(endpoint: str, request: Request, page: int = 1, status: str = "", q: str = "",
+async def support_index(endpoint: str, request: Request, page: int = 1, status: str = "", q: str = "", server: str = "",
                         user: User = Depends(require_user)):
-    c = _ovh_account_client(user, endpoint)
+    c = _server_client(user, endpoint, server) if server else _ovh_account_client(user, endpoint)
     if not 1 <= page <= 100 or status not in ("", "open", "closed") or len(q) > 160:
         raise HTTPException(400)
     if not limiter.check(f"ovh_view:{user.id}", 20, 60):
         raise HTTPException(429, T("请求过于频繁"))
+    if server:
+        await _read_service_view(A._owned_server_path, c, server)
     view = await asyncio.to_thread(SP.list_tickets, c, page, status, q.strip())
     return render(request, "support_tickets.html", user, endpoint=endpoint, page=page, status=status, q=q,
-                  categories=SP.CATEGORIES, products=SP.PRODUCTS, **view)
+                  categories=SP.CATEGORIES, products=SP.PRODUCTS, server=server, **view)
 
 
 @app.get("/ovh/{endpoint}/support/{ticket_id}", response_class=HTMLResponse)

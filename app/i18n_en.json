@@ -289,6 +289,7 @@
  "中奖记录": "Lottery wins",
  "中文": "中文",
  "为了安全，账号不能在网页上注册，只能由部署者在服务器上创建。SSH 登录服务器后运行：": "For security, accounts cannot be registered on the web; the deployer creates them on the server. SSH into the server and run:",
+ "为这台服务器开工单": "Open a ticket for this server",
  "主机名": "Hostname",
  "主板 / 规格": "Motherboard / form factor",
  "主题": "Subject",
