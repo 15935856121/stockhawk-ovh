@@ -184,8 +184,8 @@
       {% endif %}
       <div style="margin-top:12px">
         <label for="confirm-name">{{ _("输入服务器名确认重装：") }}
-          <code class="wrap fill-chip" role="button" tabindex="0" data-fill-target="confirm-name" data-fill-value="{{ server.name }}" title="{{ _('点击自动填入服务器名') }}">{{ server.name }}</code>
-          <input id="confirm-name" name="confirm_name" maxlength="253" required autocomplete="off" spellcheck="false" class="mono" placeholder="{{ server.name }}">
+          <code class="wrap fill-chip" role="button" tabindex="0" data-fill-target="confirm-name" data-fill-value="{{ server.name }}" title="{{ _('点击自动填入服务器名') }}" data-private>{{ server.name }}</code>
+          <input id="confirm-name" name="confirm_name" maxlength="253" required autocomplete="off" spellcheck="false" class="mono" data-private>
         </label>
       </div>
       <div class="row" style="margin-top:14px">
