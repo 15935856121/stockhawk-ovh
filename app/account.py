@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import datetime as dt
+import hashlib
+import json
 import logging
 import re
 import time
@@ -84,6 +86,14 @@ class InvalidRescueMode(Exception):
 
 
 class InvalidInstallTemplate(Exception):
+    pass
+
+
+class InvalidInstallStorage(ValueError):
+    pass
+
+
+class InstallInProgress(ValueError):
     pass
 
 
@@ -235,19 +245,38 @@ def fetch_orders(c, pool) -> dict:
 
 
 # ---------------------------------------------------------------- servers
-def fetch_server(c, name, *, include_hardware: bool = False) -> dict:
+def _disk_group_summary(group):
+    count, size = group.get("numberOfDisks"), _fmt_gb(_size(group.get("diskSize")))
+    disk_type = (group.get("diskType") or "").upper()
+    raid = group.get("defaultHardwareRaidType") or group.get("raidController") or ""
+    return " ".join(part for part in (f"{count}×{size}" if count and size else size, disk_type,
+                                      f"({raid})" if raid and raid not in ("N/A", "none") else "") if part)
+
+
+def _install_disk_layout(hardware):
+    groups = {}
+    for group in hardware.get("diskGroups") or []:
+        group_id = group.get("diskGroupId")
+        if type(group_id) is not int or group_id <= 0 or group_id in groups:
+            return {}
+        groups[group_id] = _disk_group_summary(group)
+    if not groups:
+        return {}
+    default = hardware.get("defaultDiskGroupId")
+    default = default if type(default) is int and default in groups else None
+    layout = {"groups": dict(sorted(groups.items())), "default": default}
+    layout["revision"] = hashlib.sha256(json.dumps(layout, sort_keys=True).encode()).hexdigest()
+    return layout
+
+
+def fetch_server(c, name, *, include_hardware: bool = False, include_install: bool = False) -> dict:
     s = _get(c, f"/dedicated/server/{name}") or {}
     si = _soft(c, f"/dedicated/server/{name}/serviceInfos", {}) or {}
     hw = _soft(c, f"/dedicated/server/{name}/specifications/hardware", {}) or {}
     network = _soft(c, f"/dedicated/server/{name}/specifications/network", {}) or {}
     net_specs = _extract_network_specs(network)
     ips = _soft(c, f"/dedicated/server/{name}/ips", []) or []
-    disks = []
-    for g in hw.get("diskGroups") or []:
-        n, size = g.get("numberOfDisks"), _fmt_gb(_size(g.get("diskSize")))
-        typ = (g.get("diskType") or "").upper()
-        raid = g.get("defaultHardwareRaidType") or g.get("raidController") or ""
-        disks.append(" ".join(x for x in (f"{n}×{size}" if n and size else size, typ, f"({raid})" if raid and raid not in ("N/A", "none") else "") if x))
+    disks = [_disk_group_summary(group) for group in hw.get("diskGroups") or []]
     cpu = hw.get("processorName") or ""
     cores = hw.get("coresPerProcessor") and (hw.get("coresPerProcessor") * (hw.get("numberOfProcessors") or 1))
     threads = hw.get("threadsPerProcessor") and (hw.get("threadsPerProcessor") * (hw.get("numberOfProcessors") or 1))
@@ -275,6 +304,8 @@ def fetch_server(c, name, *, include_hardware: bool = False) -> dict:
             "serviceStatusCn": SERVICE_STATUS_CN.get(si.get("status"), si.get("status") or ""), "renew": renew_cn}
     if include_hardware:
         overview.update(serviceId=si.get("serviceId"), hardware=S.actual(hw, s))
+    if include_install:
+        overview["install_layout"] = _install_disk_layout(hw)
     return overview
 
 
@@ -321,7 +352,7 @@ def _parse_iso_dt(val) -> dt.datetime | None:
 
 def fetch_server_detail(c, name: str) -> dict:
     path = _owned_server_path(c, name)
-    server = fetch_server(c, name)
+    server = fetch_server(c, name, include_install=True)
     boots = []
     current_boot = None
     for bid in (_soft(c, path + "/boot", []) or [])[:20]:
@@ -379,14 +410,29 @@ def request_server_reboot(c, name: str) -> int | None:
     return result.get("taskId")
 
 
-def request_debian_install(c, name: str, system: str, public_key: str) -> int | None:
+def request_debian_install(c, name: str, system: str, public_key: str, *,
+                           disk_group: int | None = None, disk_revision: str = "",
+                           keep_other_groups: bool = False) -> int | None:
     path = _owned_server_path(c, name)
     templates = _debian_templates(_get(c, path + "/install/compatibleTemplates") or {})
     if system not in templates:
         raise InvalidInstallTemplate()
-    ssh_key = _public_ssh_key(public_key)
+    payload = {"operatingSystem": system, "customizations": {"sshKey": _public_ssh_key(public_key)}}
+    if disk_group is not None or disk_revision or keep_other_groups:
+        layout = _install_disk_layout(_get(c, path + "/specifications/hardware") or {})
+        if not layout or disk_revision != layout["revision"] or disk_group not in layout["groups"]:
+            raise InvalidInstallStorage()
+        payload["storage"] = [{"diskGroupId": disk_group, "partitioning": {"schemeName": "default"}}]
+        if keep_other_groups:
+            payload["storage"].extend({"diskGroupId": group, "erase": False}
+                                      for group in layout["groups"] if group != disk_group)
+    tasks = _get(c, path + "/task", function="reinstallServer") or []
+    if tasks:
+        latest = _get(c, f"{path}/task/{max(tasks)}") or {}
+        if latest.get("status") in ("todo", "init", "doing"):
+            raise InstallInProgress()
     try:
-        result = c.post(path + "/reinstall", operatingSystem=system, customizations={"sshKey": ssh_key}) or {}
+        result = c.post(path + "/reinstall", **payload) or {}
     except Exception as e:
         if _is_denied(e):
             raise Denied() from None

@@ -1,5 +1,6 @@
 """python tests/mock_account_test.py  - account view (orders + servers) against the fake OVH API, incl. 403."""
 import asyncio
+import base64
 import datetime as dt
 import json
 import os
@@ -95,6 +96,7 @@ class FakeViews(F):
     mac = "02:00:00:00:00:02"
     root = "/dedicated/server/ns3141592.ip-203-0-113.eu/networkInterfaceController"
     writes = []
+    pending_install = False
 
     def post(self, path, **kwargs):
         self.writes.append((path, kwargs))
@@ -114,6 +116,15 @@ class FakeViews(F):
         return {"id": 92}
 
     def _get(self, path, **kw):
+        dedicated = "/dedicated/server/ns3141592.ip-203-0-113.eu"
+        if path == dedicated + "/specifications/hardware":
+            fixture = super()._get(path, **kw)
+            return {**fixture, "defaultDiskGroupId": 1, "diskGroups": [
+                {**fixture["diskGroups"][0], "diskGroupId": 1},
+                {"diskGroupId": 2, "diskSize": {"value": 4000, "unit": "GB"}, "numberOfDisks": 2, "diskType": "SATA"},
+            ]}
+        if self.pending_install and path == dedicated + "/task/800":
+            return {"function": "reinstallServer", "status": "doing"}
         if path == self.root:
             return [self.mac]
         if path == f"{self.root}/{self.mac}":
@@ -262,6 +273,13 @@ def test_view_routes():
               "web: renewal switch preserves the exact existing period")
         server = "/servers/ovh-eu/ns3141592.ip-203-0-113.eu"
         limiter.hits.pop("ovh_view:2", None)
+        detail = client.get(server)
+        check(detail.status_code == 200 and all(marker in detail.text for marker in
+              ("Power on", "Disk group 2", "Keep the data on other disk groups", "disk_revision")),
+              "web: reinstallation shows the server's current disk groups and OVH power state")
+        page = client.get(server + "/inspection")
+        check(page.status_code == 200 and "Datacenter maintenance fixture" in page.text and "2 min 5 sec" in page.text,
+              "web: maintenance shows ongoing work and elapsed installation time")
         page = client.get(server + "/inspection?section=options")
         check(page.status_code == 200 and all(s in page.text for s in (
             "ftpbackup.example.test", "backup-fixture", "198.51.100.128/28", "Add access rule")),
@@ -315,6 +333,7 @@ test_view_routes()
 vps_name = "vps-98a1c2d3.vps.ovh.net"
 service_fake = FakeViews()
 dedicated_name = "ns3141592.ip-203-0-113.eu"
+public_key = "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + bytes(32)).decode()
 for bad_request in (
     lambda: SD.request_vps_rebuild(service_fake, vps_name, "foreign-template", ""),
     lambda: SD.request_vps_rebuild(service_fake, vps_name, "debian-fixture", "foreign-key"),
@@ -360,6 +379,29 @@ check(service_fake.writes[-1] == (f"/dedicated/server/{dedicated_name}/features/
 SB.change_backup(service_fake, "ns5012345.ip-198-51-100.net", "ovh-eu", "activate")
 check(service_fake.writes[-1] == ("/dedicated/server/ns5012345.ip-198-51-100.net/features/backupFTP", {}),
       "FTP activation is requested for an owned server with no existing space")
+layout = A.fetch_server_detail(service_fake, dedicated_name)["server"]["install_layout"]
+for revision, group, active, expected in (
+    ("stale", 2, False, A.InvalidInstallStorage),
+    (layout["revision"], 3, False, A.InvalidInstallStorage),
+    (layout["revision"], 2, True, A.InstallInProgress),
+):
+    service_fake.pending_install = active
+    before = len(service_fake.writes)
+    try:
+        A.request_debian_install(service_fake, dedicated_name, "debian12_64", public_key,
+                                 disk_group=group, disk_revision=revision, keep_other_groups=True)
+    except expected:
+        check(len(service_fake.writes) == before, "reinstall rejects stale storage, invalid groups, and active installs")
+    else:
+        check(False, "reinstall rejects stale storage, invalid groups, and active installs")
+service_fake.pending_install = False
+A.request_debian_install(service_fake, dedicated_name, "debian12_64", public_key,
+                         disk_group=2, disk_revision=layout["revision"], keep_other_groups=True)
+check(service_fake.writes[-1][1]["storage"] == [{"diskGroupId": 2, "partitioning": {"schemeName": "default"}},
+                                              {"diskGroupId": 1, "erase": False}],
+      "reinstall targets the selected disk group and preserves every other group")
+A.request_debian_install(service_fake, dedicated_name, "debian12_64", public_key)
+check("storage" not in service_fake.writes[-1][1], "reinstall preserves the API default without a disk selection")
 with patch.object(service_fake, "get", return_value={"billing": {"renew": {"capacities": {"mode": ["automatic"]},
                   "current": {"mode": "automatic", "period": "P1Y"}}}}) as read:
     read.side_effect = [[vps_name], {"serviceId": 8801, "renew": {"forced": False}}, read.return_value]

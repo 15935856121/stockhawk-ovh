@@ -1938,6 +1938,9 @@ async def server_action(endpoint: str, name: str, request: Request, user: User =
     if not limiter.check(f"server_action:{user.id}:{endpoint}:{name}", 3, 60):
         flash(request, T("操作过于频繁，请稍后再试"), "err")
         return redirect(target)
+    if action == "install" and not limiter.check(f"server_install:{user.id}:{endpoint}:{name}", 1, 20):
+        flash(request, T("操作过于频繁，请稍后再试"), "err")
+        return redirect(target)
     try:
         if action == "boot":
             boot_id = _f(form, "boot_id", int, None)
@@ -1952,7 +1955,10 @@ async def server_action(endpoint: str, name: str, request: Request, user: User =
             flash(request, T("已提交重启请求（OVH 任务 #{0}）", task_id) if task_id else T("已提交重启请求"))
         else:
             system = form.get("system") or ""
-            task_id = await asyncio.to_thread(A.request_debian_install, c, name, system, form.get("install_key") or "")
+            disk_group = _f(form, "install_group", int, None)
+            task_id = await asyncio.to_thread(A.request_debian_install, c, name, system, form.get("install_key") or "",
+                                              disk_group=disk_group, disk_revision=str(form.get("disk_revision") or ""),
+                                              keep_other_groups=form.get("keep_other_groups") == "yes")
             audit(request, user.id, "server_install", f"{endpoint}/{name} os={system} task={task_id}")
             flash(request, T("已提交重装请求（OVH 任务 #{0}）", task_id) if task_id else T("已提交重装请求"))
     except A.ServerNotFound:
@@ -1965,6 +1971,10 @@ async def server_action(endpoint: str, name: str, request: Request, user: User =
         flash(request, T("请先选择救援启动方式，再填写救援公钥"), "err")
     except A.InvalidInstallTemplate:
         flash(request, T("请选择这台服务器支持的 Debian 版本"), "err")
+    except A.InvalidInstallStorage:
+        flash(request, T("磁盘组与页面显示的配置有出入，请刷新后重新确认。"), "err")
+    except A.InstallInProgress:
+        flash(request, T("OVH 已有重装任务在处理，请查看安装进度。"), "err")
     except A.Denied:
         flash(request, T("OVH 密钥缺少此操作的权限"), "err")
     except Exception:

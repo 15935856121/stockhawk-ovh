@@ -262,7 +262,9 @@ class FakeAccountOVH:
             if rest == "install/compatibleTemplates":
                 return {"ovh": ["debian12_64", "debian13_64"]}
             if rest == "install/status":
-                return {"progress": [{"comment": "Installing Debian", "status": "done"}]}
+                return {"elapsedTime": 125, "progress": [{"comment": "Installing Debian", "status": "done"}]}
+            if rest == "ongoing":
+                return [{"description": "Datacenter maintenance fixture", "todoDate": _iso(0)}]
             if rest == "intervention":
                 return [101]
             if rest == "intervention/101":
@@ -286,7 +288,7 @@ class FakeAccountOVH:
                 assert kw["type"] == "serialOverLanURL"
                 return {"value": "https://console.example.ovhcloud.com/fixture"}
             if rest == "task":
-                return [801, 800]
+                return [800] if kw.get("function") == "reinstallServer" else [801, 800]
             if rest == "task/801":
                 return {"function": "hardReboot", "status": "done", "comment": "Reboot completed cleanly",
                         "startDate": _iso(1, 8), "doneDate": _iso(1, 8)}
@@ -315,7 +317,8 @@ class FakeAccountOVH:
                 return ["example.test"]
             if rest == "secondaryDnsDomains/example.test":
                 return {"dns": "sdns.example.test", "ipMaster": s["info"]["ip"], "creationDate": _iso(2)}
-            return {"": {**s["info"], "bootId": 1, "serverId": 314159, "region": "eu-west-gra", "supportLevel": "pro"},
+            return {"": {**s["info"], "bootId": 1, "serverId": 314159, "region": "eu-west-gra", "supportLevel": "pro",
+                         "powerState": "poweron"},
                     "serviceInfos": s["si"], "specifications/hardware": {**s["hw"], "bootMode": "uefi", "processorArchitecture": "x86_64"},
                     "specifications/network": {**s["net"], "routing": {"ipv4": {"gateway": "203.0.113.254"}}},
                     "ips": s["ips"]}.get(rest) or self._404(path)

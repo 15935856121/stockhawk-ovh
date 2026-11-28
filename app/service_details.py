@@ -56,10 +56,11 @@ def server_inspection(c, name, section):
     root = A._owned_server_path(c, name)
     if section == "maintenance":
         return [
+            _ongoing(c, root),
+            _installation(c, root),
             _details(c, root, "/plannedIntervention", T("计划维护"),
                      [("type", T("类型")), ("status", T("状态")), ("wantedStartDate", T("计划开始")), ("expectedEndDate", T("预计结束"))]),
             _details(c, root, "/intervention", T("维护记录"), [("type", T("类型")), ("date", T("时间"))]),
-            _installation(c, root),
             _bios(c, root),
         ]
     if section == "network":
@@ -83,7 +84,17 @@ def _installation(c, root):
     status, error = OV._read(c, root + "/install/status")
     fields = [("comment", T("阶段")), ("status", T("状态")), ("error", T("错误"))]
     rows = [_fields(step, fields) for step in (status or {}).get("progress") or [] if isinstance(step, dict)]
+    elapsed = (status or {}).get("elapsedTime")
+    if type(elapsed) is int and elapsed >= 0:
+        rows.insert(0, [(T("已耗时"), T("{0} 分 {1} 秒", *divmod(elapsed, 60)))])
     return _heading(T("重装进度"), list(filter(None, rows)), error)
+
+
+def _ongoing(c, root):
+    tasks, error = OV._read(c, root + "/ongoing")
+    fields = [("description", T("说明")), ("todoDate", T("计划开始"))]
+    rows = [_fields(task, fields) for task in tasks or [] if isinstance(task, dict)]
+    return _heading(T("进行中的维护任务"), list(filter(None, rows)), error)
 
 
 def _bios(c, root):

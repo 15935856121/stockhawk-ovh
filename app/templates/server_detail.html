@@ -38,8 +38,8 @@
 <div class="stats">
   <div class="stat">
     <div class="k">{{ ic("safety-certificate") }} {{ _("运行与监控") }}</div>
-    <div class="v" style="font-size:19px">{{ server.stateCn }}</div>
-    <div class="d">{{ _("OVH 监控已开启") if server.monitoring else _("OVH 监控未开启") }}{% if current_boot %} · {{ current_boot.label }}{% endif %}</div>
+    <div class="v" style="font-size:19px">{{ _("已开机") if server.powerState == "poweron" else (_("已关机") if server.powerState == "poweroff" else server.stateCn) }}</div>
+    <div class="d">{{ _("OVH 监控已开启") if server.monitoring else _("OVH 监控未开启") }}</div>
   </div>
   <div class="stat">
     <div class="k">{{ ic("cluster") }} {{ _("处理器与内存") }}</div>
@@ -110,7 +110,7 @@
   <h2>{{ ic("setting") }} {{ _("启动与重启") }}</h2>
   <div class="grid2">
     <div class="subpanel">
-      <h3>{{ ic("deployment-unit") }} {{ _("下次引导方式") }} {% if current_boot %}<span class="tag {{ 'amber' if current_boot.rescue else 'green' }}">{{ _("当前：") }}{{ current_boot.label }}</span>{% endif %}</h3>
+      <h3>{{ ic("deployment-unit") }} {{ _("下次引导方式") }} {% if current_boot %}<span class="tag {{ 'amber' if current_boot.rescue else 'green' }}">{{ current_boot.label }}</span>{% endif %}</h3>
       {% if boots %}
       <form method="post" action="{{ request.url_for('server_action', endpoint=endpoint, name=server.name) }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -151,7 +151,7 @@
 <section class="card">
   <details>
     <summary style="margin-top:0"><b>{{ ic("warning") }} {{ _("重装 Debian 系统（高危操作）") }}</b> <span class="muted small">{{ _("展开以配置重装模板与 SSH 公钥") }}</span></summary>
-    <div class="warn small" style="margin:12px 0">{{ ic("warning") }} <span>{{ _("重装会彻底清空 OVH 系统安装磁盘组上的全部数据且不可恢复，请务必确认已完成备份后再提交。") }}</span></div>
+    <div class="warn small" style="margin:12px 0">{{ ic("warning") }} <span>{{ _("重装会清空安装磁盘组。OVH 默认也会清空其余磁盘组，请先备份数据。") }}</span></div>
     <form method="post" action="{{ request.url_for('server_action', endpoint=endpoint, name=server.name) }}">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="action" value="install">
@@ -165,6 +165,23 @@
           <textarea id="install-key" name="install_key" rows="2" maxlength="4096" required autocomplete="off" spellcheck="false" class="mono" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI…"></textarea>
         </label>
       </div>
+      {% set layout = server.install_layout %}
+      {% if layout %}
+      <fieldset class="service-protocols">
+        <legend>{{ _("磁盘组与数据保留") }}</legend>
+        <input type="hidden" name="disk_revision" value="{{ layout.revision }}">
+        <label for="install-group">{{ _("安装磁盘组") }}</label>
+        <select id="install-group" name="install_group" required>
+          {% if layout.default is none %}<option value="" selected disabled>{{ _("选择安装磁盘组") }}</option>{% endif %}
+          {% for id, disks in layout.groups.items() %}
+          <option value="{{ id }}"{% if id == layout.default %} selected{% endif %}>{{ _("磁盘组 {0}", id) }} · {{ disks or '–' }}{% if id == layout.default %} · {{ _("OVH 默认") }}{% endif %}</option>
+          {% endfor %}
+        </select>
+        {% if layout.groups|length > 1 %}
+        <label class="check" style="margin-top:10px"><input type="checkbox" name="keep_other_groups" value="yes" checked>{{ _("保留其余磁盘组上的数据") }}</label>
+        {% endif %}
+      </fieldset>
+      {% endif %}
       <div style="margin-top:12px">
         <label for="confirm-name">{{ _("输入服务器名确认重装：") }}
           <code class="wrap fill-chip" role="button" tabindex="0" data-fill-target="confirm-name" data-fill-value="{{ server.name }}" title="{{ _('点击自动填入服务器名') }}">{{ server.name }}</code>
@@ -173,6 +190,7 @@
       </div>
       <div class="row" style="margin-top:14px">
         <button class="danger">{{ ic("delete") }} {{ _("确认清空数据并提交重装") }}</button>
+        <a class="btn" href="{{ request.url_for('server_inspection', endpoint=endpoint, name=server.name) }}">{{ _("查看安装进度") }}</a>
         <span class="muted small">{{ _("需要 OVH 令牌具备 POST /dedicated/server/*/reinstall 权限") }}</span>
       </div>
     </form>
