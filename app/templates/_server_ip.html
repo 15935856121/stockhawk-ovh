@@ -1,0 +1,113 @@
+{% from "_macros.html" import ovh_problem, ovh_time with context %}
+{% set action_url = request.url_for('server_ip_action', endpoint=endpoint, name=service_name) %}
+<section class="card">
+  <h2>{{ _("已分配 IP") }}</h2>
+  {% if ip_error %}<p>{{ ovh_problem(ip_error) }}</p>{% endif %}
+  {% for row in ip_blocks %}
+  <details class="ip-block"{% if loop.first %} open{% endif %}>
+    <summary><strong class="mono wrap" data-private>{{ row.block }}</strong> <span class="tag gray">IPv{{ row.version }}</span></summary>
+    <h3>{{ _("反向解析 (rDNS)") }}</h3>
+    {% if row.reverse.error %}<p>{{ ovh_problem(row.reverse.error) }}</p>
+    {% elif not row.reverse.rows %}<p class="muted small">{{ _("暂无反向 DNS 记录。") }}</p>{% endif %}
+    {% for record in row.reverse.rows %}
+      <div class="row between ip-entry">
+        <div class="wrap"><code data-private>{{ record.key }}</code>
+          {% if record.error %}{{ ovh_problem(record.error) }}
+          {% else %}<span class="mono" data-private>{{ record.detail.reverse or '–' }}</span>{% endif %}
+        </div>
+        {% if not record.error %}
+        <form method="post" action="{{ action_url }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="address" value="{{ record.key }}">
+          <button class="btn sm" name="action" value="reverse-delete" data-confirm="{{ _('删除该 IP 的反向 DNS 记录？') }}">{{ _("删除记录") }}</button>
+        </form>
+        {% endif %}
+      </div>
+    {% endfor %}
+    {% if row.version == 4 %}
+    <h3>{{ _("DDoS 缓解") }}</h3>
+    {% if row.mitigation.error %}<p>{{ ovh_problem(row.mitigation.error) }}</p>
+    {% elif not row.mitigation.rows %}<p class="muted small">{{ _("OVH 当前没有报告正在缓解的 IPv4 地址。") }}</p>{% endif %}
+    {% for record in row.mitigation.rows %}
+    <div class="row between ip-entry">
+      <div class="wrap">
+        <code data-private>{{ record.key }}</code>
+        {% if record.error %}{{ ovh_problem(record.error) }}{% else %}
+          {% if record.detail.state %}<span class="tag gray">{{ record.detail.state }}</span>{% endif %}
+          {% if record.detail.permanent %}<span class="tag green">{{ _("永久缓解") }}</span>{% endif %}
+          {% if record.detail.auto %}<span class="tag cyan">{{ _("自动缓解") }}</span>{% endif %}
+        {% endif %}
+      </div>
+      {% if not record.error and record.detail.permanent %}
+      <form method="post" action="{{ action_url }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="address" value="{{ record.key }}">
+        <button class="btn sm" name="action" value="mitigation-off" data-confirm="{{ _('关闭此 IPv4 的永久 DDoS 缓解？') }}">{{ _("关闭永久缓解") }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% endif %}
+  </details>
+  {% else %}
+  {% if not ip_error %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}
+  {% endfor %}
+</section>
+
+{% if ip_blocks %}
+<div class="grid2">
+  <section class="card">
+    <h2>{{ _("设置反向 DNS") }}</h2>
+    <p class="muted small">{{ _("填写该服务器上的具体 IP。主机名的 A 或 AAAA 记录须先指向此 IP。") }}</p>
+    <form method="post" action="{{ action_url }}" class="service-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="reverse-address">{{ _("IP 地址") }}</label>
+      <input id="reverse-address" name="address" class="mono" maxlength="45" spellcheck="false" autocomplete="off" required>
+      <label for="reverse-host">{{ _("DNS 主机名") }}</label>
+      <input id="reverse-host" name="hostname" class="mono" maxlength="253" spellcheck="false" autocomplete="off" required>
+      <button class="primary" name="action" value="reverse-save">{{ _("保存反向 DNS") }}</button>
+    </form>
+  </section>
+  {% if ip_blocks|selectattr('version', 'equalto', 4)|list %}
+  <section class="card">
+    <h2>{{ _("启用永久 DDoS 缓解") }}</h2>
+    <form method="post" action="{{ action_url }}" class="service-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="mitigation-address">{{ _("IPv4 地址") }}</label>
+      <input id="mitigation-address" name="address" class="mono" maxlength="15" spellcheck="false" autocomplete="off" required>
+      <button class="btn" name="action" value="mitigation-on" data-confirm="{{ _('启用此 IPv4 的永久 DDoS 缓解？') }}">{{ _("启用永久缓解") }}</button>
+    </form>
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+
+<section class="card">
+  <h2>{{ _("辅助 DNS") }}</h2>
+  {% if dns_error %}<p>{{ ovh_problem(dns_error) }}</p>{% endif %}
+  {% for domain in domains %}
+  <div class="row between ip-entry">
+    <div class="wrap">
+      <strong class="mono" data-private>{{ domain.key }}</strong>
+      {% if domain.error %}{{ ovh_problem(domain.error) }}{% else %}
+        {% if domain.detail.ipMaster %}<code data-private>{{ domain.detail.ipMaster }}</code>{% endif %}
+        {% if domain.detail.dns %}<span class="mono" data-private>{{ domain.detail.dns }}</span>{% endif %}
+        {{ ovh_time(domain.detail.creationDate) }}
+      {% endif %}
+    </div>
+    <form method="post" action="{{ action_url }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="hostname" value="{{ domain.key }}">
+      <button class="btn sm" name="action" value="dns-delete" data-confirm="{{ _('删除该域名的辅助 DNS？') }}">{{ _("删除记录") }}</button>
+    </form>
+  </div>
+  {% else %}{% if not dns_error %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}{% endfor %}
+  {% if not dns_error %}
+  <form method="post" action="{{ action_url }}" class="service-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="secondary-domain">{{ _("域名") }}</label>
+    <input id="secondary-domain" name="hostname" class="mono" maxlength="253" spellcheck="false" autocomplete="off" required>
+    <button class="btn" name="action" value="dns-add">{{ _("添加域名") }}</button>
+  </form>
+  {% endif %}
+</section>

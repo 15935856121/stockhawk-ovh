@@ -9,5 +9,5 @@
 <nav class="row card" aria-label="{{ _("维护与网络选项") }}">
   {% for key in sections %}<a class="btn {{ 'primary' if key == section }}"{% if key == section %} aria-current="page"{% endif %} href="?section={{ key }}">{{ sections[key] }}</a>{% endfor %}
 </nav>
-{{ service_panels(panels) }}
+{% if section == 'ip' %}{% include "_server_ip.html" %}{% else %}{{ service_panels(panels) }}{% endif %}
 {% endblock %}

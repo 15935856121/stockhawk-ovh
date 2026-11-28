@@ -13,6 +13,7 @@
     </p>
   </div>
   <div class="row">
+    <a class="btn" href="{{ request.url_for('server_inspection', endpoint=endpoint, name=server_name) }}?section=ip">{{ _("IP 与 DNS") }}</a>
     <a class="btn" href="{{ request.url_for('server_detail', endpoint=endpoint, name=server_name) }}">{{ ic("arrow-left") }} {{ _("返回服务器详情") }}</a>
   </div>
 </div>

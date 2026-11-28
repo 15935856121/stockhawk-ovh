@@ -18,6 +18,7 @@ os.makedirs(os.environ["DATA_DIR"], exist_ok=True)
 
 from app import account as A  # noqa: E402
 from app import service_details as SD  # noqa: E402
+from app import server_ip as SIP  # noqa: E402
 from app import ovh_engine as E  # noqa: E402
 from app import ovh_views as V  # noqa: E402
 from tests.fake_account import FakeAccountOVH as F  # noqa: E402
@@ -37,6 +38,7 @@ def check(cond, msg):
 paths = {(r["method"], r["path"]) for r in E.ACCESS_RULES}
 check(("GET", "/dedicated/server") in paths and ("GET", "/dedicated/server/*") in paths, "access rules include dedicated server GETs")
 check("GET=/dedicated/server/*" in E.create_token_url("ovh-eu"), "createToken URL carries the new rules")
+check({method for method, path in paths if path.startswith("/ip/")} == {"GET"}, "IP inspection grants read access only")
 check(all(r["method"] == "GET" for r in E.ACCESS_RULES if r["path"].startswith("/dedicated")), "server rules are read-only")
 
 # ok
@@ -258,6 +260,20 @@ def test_view_routes():
         check(response.status_code == 303 and FakeViews.writes[-1] == ("/services/8801", {"renew": {"mode": "manual", "period": "P1Y"}}),
               "web: renewal switch preserves the exact existing period")
         server = "/servers/ovh-eu/ns3141592.ip-203-0-113.eu"
+        page = client.get(server + "/inspection?section=ip")
+        check(page.status_code == 200 and all(s in page.text for s in (
+            "mail.example.test", "sdns.example.test", "Permanent mitigation", "Switch dedicated server")),
+            "web: dedicated IP page includes PTR, secondary DNS and IPv4 protection details")
+        ip_form = {"action": "reverse-save", "address": "203.0.113.18", "hostname": "New.Example.Test."}
+        total = len(FakeViews.writes)
+        response = client.post(server + "/inspection/ip", data=ip_form, headers=headers)
+        check(response.status_code == 400 and len(FakeViews.writes) == total, "web: DNS writes require CSRF")
+        response = client.post(server + "/inspection/ip", data={**ip_form, "csrf": token}, headers=headers,
+                               follow_redirects=False)
+        check(response.status_code == 303 and response.headers.get("location") == server + "/inspection?section=ip"
+              and FakeViews.writes[-1] == ("/ip/203.0.113.18%2F32/reverse",
+                                          {"ipReverse": "203.0.113.18", "reverse": "new.example.test"}),
+              "web: rDNS uses the provider's exact allocated block and preserves server context")
         page = client.get(server + "/comparison")
         check(page.status_code == 200 and "current service billing record" in page.text and "Switch dedicated server" in page.text,
               "web: dedicated hardware comparison uses the billed options and retains server navigation")
@@ -281,6 +297,7 @@ test_view_routes()
 
 vps_name = "vps-98a1c2d3.vps.ovh.net"
 service_fake = FakeViews()
+dedicated_name = "ns3141592.ip-203-0-113.eu"
 for bad_request in (
     lambda: SD.request_vps_rebuild(service_fake, vps_name, "foreign-template", ""),
     lambda: SD.request_vps_rebuild(service_fake, vps_name, "debian-fixture", "foreign-key"),
@@ -289,6 +306,9 @@ for bad_request in (
     lambda: SD.change_vps_reverse(service_fake, vps_name, "198.51.100.210", "https://invalid.example.test"),
     lambda: SD._console_url("https://ovhcloud.com.not-ovh.example/"),
     lambda: SD.change_renewal(service_fake, vps_name, "vps", "automatic", "P1M", "manual"),
+    lambda: SIP.change_ip_settings(service_fake, dedicated_name, "reverse-delete", "198.51.100.77"),
+    lambda: SIP.change_ip_settings(service_fake, dedicated_name, "mitigation-on", "2001:db8:403:3c76::1"),
+    lambda: SIP.change_ip_settings(service_fake, dedicated_name, "dns-delete", hostname="other.example.test"),
 ):
     before = len(service_fake.writes)
     try:
@@ -303,6 +323,16 @@ check(service_fake.writes[-1][1] == {"imageId": "debian-fixture", "sshKey": "fix
 SD.change_vps_reverse(service_fake, vps_name, "2001:db8:403:99::1", "Node.Example.Test.")
 check(service_fake.writes[-1] == (f"/vps/{vps_name}/ips/2001:db8:403:99::1", {"reverse": "node.example.test"}),
       "reverse DNS normalizes the hostname on an owned IPv6 address")
+SIP.change_ip_settings(service_fake, dedicated_name, "reverse-save", "2001:db8:403:3c76::3", "IPv6.Example.Test.")
+check(service_fake.writes[-1] == ("/ip/2001:db8:403:3c76::%2F64/reverse",
+                                {"ipReverse": "2001:db8:403:3c76::3", "reverse": "ipv6.example.test"}),
+      "dedicated PTR supports an IPv6 address inside the allocated prefix")
+before = len(service_fake.writes)
+SIP.change_ip_settings(service_fake, dedicated_name, "mitigation-on", "203.0.113.18")
+check(len(service_fake.writes) == before, "dedicated IP protection skips an already enabled policy")
+SIP.change_ip_settings(service_fake, dedicated_name, "mitigation-off", "203.0.113.18")
+check(service_fake.writes[-1][0] == "/ip/203.0.113.18%2F32/mitigation/203.0.113.18",
+      "dedicated IP protection disables the selected owned IPv4")
 with patch.object(service_fake, "get", return_value={"billing": {"renew": {"capacities": {"mode": ["automatic"]},
                   "current": {"mode": "automatic", "period": "P1Y"}}}}) as read:
     read.side_effect = [[vps_name], {"serviceId": 8801, "renew": {"forced": False}}, read.return_value]

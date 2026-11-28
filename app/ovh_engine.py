@@ -77,6 +77,7 @@ ACCESS_RULES = [
     # v1.3: read-only view of the account's existing servers on the 订单记录 page
     {"method": "GET", "path": "/dedicated/server"},
     {"method": "GET", "path": "/dedicated/server/*"},
+    {"method": "GET", "path": "/ip/*"},
     {"method": "GET", "path": "/vps"},
     {"method": "GET", "path": "/vps/*"},
     {"method": "GET", "path": "/support/tickets"},

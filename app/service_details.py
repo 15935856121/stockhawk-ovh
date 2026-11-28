@@ -9,7 +9,8 @@ from . import account as A
 from . import ovh_views as OV
 from .i18n import T, TDict
 
-SERVER_SECTIONS = TDict({"maintenance": "维护与安装", "network": "网络与防护", "options": "备份与服务选项"})
+SERVER_SECTIONS = TDict({"maintenance": "维护与安装", "network": "网络与防护", "ip": "IP 与 DNS",
+                         "options": "备份与服务选项"})
 VPS_ACTIONS = TDict({"start": "开机", "stop": "关机", "reboot": "重启服务器", "createSnapshot": "创建 VPS 快照"})
 VPS_MAINTENANCE = TDict({"system": "系统与快照", "dns": "反向 DNS"})
 RENEW_MODES = TDict({"automatic": "自动续费", "manual": "手动续费"})
@@ -69,7 +70,6 @@ def server_inspection(c, name, section):
             _values(c, root, "/vrack", "vRack", T("服务名")),
             _details(c, root, "/virtualMac", T("虚拟 MAC"), [("macAddress", "MAC"), ("type", T("类型"))]),
             _values(c, root, "/virtualNetworkInterface", T("虚拟网卡"), T("编号")),
-            _values(c, root, "/secondaryDnsDomains", T("辅助 DNS"), T("域名")),
         ]
     return [
         _object(c, root, "/features/backupFTP", T("FTP 备份"),
@@ -196,16 +196,22 @@ def change_vps_reverse(c, name, address, reverse):
     owned = next((value for value in addresses if ipaddress.ip_address(value) == ip), None)
     if owned is None:
         raise InvalidServiceAction(T("请选择这台 VPS 的 IP 地址。"))
-    raw = reverse.strip()
+    _write(c.put, f"{root}/ips/{quote(owned, safe=':')}", reverse=_hostname(reverse, allow_empty=True))
+
+
+def _hostname(value, *, allow_empty=False):
+    raw = value.strip()
     hostname = raw.removesuffix(".").lower()
     try:
         hostname = hostname.encode("idna").decode("ascii")
     except UnicodeError:
-        raise InvalidServiceAction(T("请输入有效的反向 DNS 主机名。")) from None
+        raise InvalidServiceAction(T("请输入有效的 DNS 主机名。")) from None
+    if not raw and not allow_empty:
+        raise InvalidServiceAction(T("请输入有效的 DNS 主机名。"))
     if raw and (len(hostname) > 253 or "." not in hostname or not any(ch.isalpha() for ch in hostname)
                      or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in hostname.split("."))):
-        raise InvalidServiceAction(T("请输入有效的反向 DNS 主机名。"))
-    _write(c.put, f"{root}/ips/{quote(owned, safe=':')}", reverse=hostname)
+        raise InvalidServiceAction(T("请输入有效的 DNS 主机名。"))
+    return hostname
 
 
 def _write(method, path, **params):

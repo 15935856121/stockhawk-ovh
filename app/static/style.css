@@ -648,6 +648,12 @@ tr[data-r]:hover .rowpick .box{border-color:var(--accent);color:var(--accent)}
 .ovh-tools,.ovh-tools .row{flex-wrap:wrap}
 .ovh-tools select{width:auto;margin-top:0;height:30px;line-height:28px;font-size:13px}
 .ovh-tools label{display:inline-flex;align-items:center;gap:6px;margin:0}
+.ip-block{padding:var(--s3) 0;border-top:1px solid var(--border)}
+.ip-block summary{padding:var(--s1) 0}
+.ip-entry{padding:var(--s2) 0;border-bottom:1px solid var(--border)}
+.ip-entry+.ip-entry{margin-top:var(--s1)}
+.service-form label:not(:first-of-type),.service-form button{margin-top:var(--s3)}
+.service-form input:not([type=checkbox]):not([type=hidden]){max-width:34rem}
 .server-search{margin:0 0 var(--s3);gap:var(--s2)}
 .server-search input{width:280px;max-width:100%;margin-top:0;height:30px;font-size:13px}
 #myservers .srv[hidden],[data-fitem][hidden]{display:none!important}

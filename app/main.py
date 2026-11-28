@@ -39,6 +39,7 @@ from .worker import manager
 from . import account as A
 from . import ovh_views as OV
 from . import service_details as SD
+from . import server_ip as SIP
 from . import support as SP
 from . import order_payments as OP
 from . import hardware_compare as HW
@@ -1625,9 +1626,37 @@ async def server_inspection(endpoint: str, name: str, request: Request, section:
         raise HTTPException(404)
     if not limiter.check(f"ovh_view:{user.id}", 20, 60):
         raise HTTPException(429, T("请求过于频繁"))
-    cards = await _read_service_view(SD.server_inspection, c, name, section)
+    if section == "ip":
+        view = await _read_service_view(SIP.ip_settings, c, name)
+    else:
+        view = {"panels": await _read_service_view(SD.server_inspection, c, name, section)}
     return render(request, "server_inspection.html", user, endpoint=endpoint, service_name=name, section=section,
-                  sections=SD.SERVER_SECTIONS, panels=cards)
+                  sections=SD.SERVER_SECTIONS, **view)
+
+
+@app.post("/servers/{endpoint}/{name}/inspection/ip")
+async def server_ip_action(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
+    form = await form_csrf(request)
+    c = _server_client(user, endpoint, name)
+    action = form.get("action")
+    if action not in SIP.ACTIONS:
+        raise HTTPException(400)
+    if not limiter.check(f"server_ip:{user.id}:{endpoint}:{name}", 1, 5):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    try:
+        await asyncio.to_thread(SIP.change_ip_settings, c, name, action,
+                                str(form.get("address") or ""), str(form.get("hostname") or ""))
+        audit(request, user.id, "server_" + action, f"{endpoint}/{name}")
+        flash(request, T("已提交 IP 与 DNS 设置。"))
+    except A.ServerNotFound:
+        raise HTTPException(404) from None
+    except SD.InvalidServiceAction as exc:
+        flash(request, str(exc), "err")
+    except A.Denied:
+        flash(request, T("OVH 密钥缺少此操作的权限"), "err")
+    except Exception:
+        flash(request, T("OVH 未确认设置结果，请刷新后核对。"), "err")
+    return redirect(f"/servers/{endpoint}/{name}/inspection?section=ip")
 
 
 @app.get("/vps/{endpoint}/{name}", response_class=HTMLResponse)

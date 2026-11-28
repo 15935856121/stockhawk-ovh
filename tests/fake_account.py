@@ -300,10 +300,25 @@ class FakeAccountOVH:
                     base_bps = 185_000_000 if is_up else 420_000_000
                     pts.append({"timestamp": t_pt, "value": {"unit": "bps", "value": round(base_bps * wave * spike)}})
                 return pts
+            if rest == "secondaryDnsDomains":
+                return ["example.test"]
+            if rest == "secondaryDnsDomains/example.test":
+                return {"dns": "sdns.example.test", "ipMaster": s["info"]["ip"], "creationDate": _iso(2)}
             return {"": {**s["info"], "bootId": 1, "serverId": 314159, "region": "eu-west-gra", "supportLevel": "pro"},
                     "serviceInfos": s["si"], "specifications/hardware": {**s["hw"], "bootMode": "uefi", "processorArchitecture": "x86_64"},
                     "specifications/network": {**s["net"], "routing": {"ipv4": {"gateway": "203.0.113.254"}}},
                     "ips": s["ips"]}.get(rest) or self._404(path)
+        if p and p[0] == "ip":
+            if path == "/ip/203.0.113.18%2F32/reverse":
+                return ["203.0.113.18"]
+            if path == "/ip/203.0.113.18%2F32/reverse/203.0.113.18":
+                return {"reverse": "mail.example.test"}
+            if path == "/ip/203.0.113.18%2F32/mitigation":
+                return ["203.0.113.18"]
+            if path == "/ip/203.0.113.18%2F32/mitigation/203.0.113.18":
+                return {"state": "active", "auto": False, "permanent": True}
+            if path == "/ip/2001:db8:403:3c76::%2F64/reverse":
+                return []
         if p[:2] == ["me", "order"]:
             if len(p) == 2:
                 assert "date.from" in kw
