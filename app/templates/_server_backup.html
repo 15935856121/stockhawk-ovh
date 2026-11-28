@@ -26,6 +26,7 @@
         <dt>{{ _("主机名") }}</dt><dd class="mono wrap"><span data-private>{{ ftp.ftpBackupName }}</span></dd>
         <dt>{{ _("已用容量") }}</dt><dd class="mono">{{ ftp.usage.value if ftp.usage else '–' }} {{ ftp.usage.unit if ftp.usage }}</dd>
         <dt>{{ _("容量") }}</dt><dd class="mono">{{ ftp.quota.value if ftp.quota else '–' }} {{ ftp.quota.unit if ftp.quota }}</dd>
+        {% if ftp.type %}<dt>{{ _("类型") }}</dt><dd>{{ ftp.type }}</dd>{% endif %}
         {% if ftp.readOnlyDate %}<dt>{{ _("转为只读的时间") }}</dt><dd>{{ ovh_time(ftp.readOnlyDate) }}</dd>{% endif %}
       </dl>
       <form method="post" action="{{ backup_url }}" class="service-form">

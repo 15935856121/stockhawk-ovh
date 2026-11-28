@@ -42,8 +42,10 @@ SERVERS = {
                   iam={"displayName": "rise-paris-01"}),
         si=dict(creation=_day(-2), expiration=_day(28), status="ok", renew={"automatic": True, "period": 1, "deleteAtExpiration": False}),
         hw=dict(processorName="Intel Xeon-E 2386G", numberOfProcessors=1, coresPerProcessor=6, threadsPerProcessor=12,
+                defaultDiskGroupId=1,
                 memorySize={"unit": "MB", "value": 32768}, description="RISE-1 - Intel Xeon-E 2386G",
-                diskGroups=[{"diskSize": {"unit": "GB", "value": 512}, "numberOfDisks": 2, "diskType": "NVME", "defaultHardwareRaidType": "N/A"}]),
+                diskGroups=[{"diskGroupId": 1, "diskSize": {"unit": "GB", "value": 512}, "numberOfDisks": 2,
+                             "diskType": "NVME", "defaultHardwareRaidType": "N/A"}]),
         net=dict(bandwidth={"OvhToInternet": {"unit": "Mbps", "value": 1000}, "InternetToOvh": {"unit": "Mbps", "value": 1000}, "type": "standard"}),
         ips=["203.0.113.18/32", "2001:db8:403:3c76::/64"]),
     "ns5012345.ip-198-51-100.net": dict(
@@ -282,6 +284,14 @@ class FakeAccountOVH:
                 return ["203.0.113.18/32", "198.51.100.128/28"]
             if rest == "features/backupCloud":
                 return {"status": {"code": "ok"}, "storage": {"name": "backup-fixture", "region": "GRA"}}
+            if rest == "orderable/bandwidth":
+                return {"orderable": True, "premium": ["1000", "2000"]}
+            if rest == "orderable/traffic":
+                return {"orderable": True, "traffic": ["100Mbps-Unlimited"]}
+            if rest == "orderable/backupStorage":
+                return {"orderable": True, "capacities": ["500", "1000"]}
+            if rest == "orderable/ip":
+                return {"ipv4": [{"type": "failover", "ipNumber": 16, "included": False, "blockSizes": ["1", "4"]}]}
             if rest == "features/ipmi":
                 return {"supportedFeatures": {"kvmipHtml5URL": False, "serialOverLanURL": True}}
             if rest == "features/ipmi/access":

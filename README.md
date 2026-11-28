@@ -53,6 +53,9 @@ A self-hosted web panel that **watches OVH dedicated-server stock and orders aut
 - **Notifications.** Telegram or webhook, with per-category switches (stock, order placed, payment, delivery, task reminders) and amounts in CNY. **The notification language can be set separately.**
 - **Delivery tracking.** OVH order status confirms delivery, and the order details identify the server. The panel compares the delivered hardware with the catalog and reports OVH upload and download limits.
 - **Dedicated server controls.** Select a server name to see hardware, bandwidth, boot options, and recent tasks. The page can set the next boot mode with a rescue SSH public key, request a hard reboot, or reinstall a compatible Debian template after confirming the server name. Write actions require the matching OVH `PUT /dedicated/server/{serviceName}`, `POST /dedicated/server/{serviceName}/reboot`, or `POST /dedicated/server/{serviceName}/reinstall` permission.
+- **Dedicated IP and DNS.** View assigned IPv4 and IPv6 ranges, manage reverse and secondary DNS, and check or change permanent DDoS mitigation for IPv4. IP inspection uses `GET /ip/*`. Changes require the corresponding OVH write permissions.
+- **Dedicated backups and upgrades.** Inspect FTP and cloud backups, and see which bandwidth, traffic, backup storage, and Additional IP upgrades OVH offers for the selected server. FTP backup supports activation, FTP/NFS/SMB grants, password reset, and storage deletion.
+- **Dedicated installation and maintenance.** Check the power state reported by OVH and follow ongoing maintenance and installation. Open a support ticket prefilled with the service name. A Debian reinstall can target a specific disk group and retain the data on the other groups.
 - **My servers / account orders.**
   - The dashboard lists your existing servers: state, configuration, IP and expiry.
   - The orders page shows the last 90 days, summarised as "plan · datacenter · CPU / config / term".

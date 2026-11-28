@@ -288,8 +288,8 @@ def test_view_routes():
               "web: support prefilling rejects a server outside the account")
         page = client.get(server + "/inspection?section=options")
         check(page.status_code == 200 and all(s in page.text for s in (
-            "ftpbackup.example.test", "backup-fixture", "198.51.100.128/28", "Add access rule")),
-            "web: backup inventory shows usage, cloud storage, and provider-authorized blocks")
+            "ftpbackup.example.test", "backup-fixture", "198.51.100.128/28", "Add access rule", "2000 Mbps", "failover")),
+            "web: backup inventory and upgrade options show the selected server's provider capabilities")
         total = len(FakeViews.writes)
         response = client.post(server + "/inspection/backup", headers=headers,
                                data={"action": "delete-storage", "confirm_name": "other", "csrf": token})

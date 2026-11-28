@@ -75,9 +75,37 @@ def server_inspection(c, name, section):
 
 
 def server_options(c, root):
+    with ThreadPoolExecutor(max_workers=A.WORKERS) as pool:
+        (bandwidth, bandwidth_error), (traffic, traffic_error), (backup, backup_error), (ips, ip_error) = pool.map(
+            lambda key: OV._read(c, f"{root}/orderable/{key}"), ("bandwidth", "traffic", "backupStorage", "ip"))
+    ip_fields = [("type", T("类型")), ("number", T("可路由前缀数")), ("ipNumber", T("可路由地址数")),
+                 ("included", T("已包含")), ("optionRequired", T("所需附加选项"))]
+    ip_rows = []
+    for family, label in (("ipv4", "IPv4"), ("ipv6", "IPv6")):
+        for record in (ips or {}).get(family) or []:
+            if isinstance(record, dict):
+                ip_rows.append([(T("地址族"), label), *_fields(record, ip_fields),
+                                *_option_values(record, [("blockSizes", T("地址块大小"), "")])])
     return [
         _details(c, root, "/option", T("服务附加选项"), [("option", T("名称")), ("state", T("状态"))]),
+        _eligible_options(T("可升级公网带宽"), bandwidth, bandwidth_error, [
+            ("premium", "Premium", "Mbps"), ("platinum", "Platinum", "Mbps"), ("ultimate", "Ultimate", "Mbps"),
+        ]),
+        _eligible_options(T("可升级流量"), traffic, traffic_error, [("traffic", T("流量选项"), "")]),
+        _eligible_options(T("可订购备份容量"), backup, backup_error, [("capacities", T("容量"), "GB")]),
+        _heading(T("可订购附加 IP"), ip_rows, ip_error),
     ]
+
+
+def _option_values(record, fields):
+    return [(label, ", ".join(f"{value} {unit}".strip() for value in record[key]))
+            for key, label, unit in fields if isinstance(record.get(key), list) and record[key]]
+
+
+def _eligible_options(title, record, error, fields):
+    row = record or {}
+    values = _fields(row, [("orderable", T("可订购"))]) + _option_values(row, fields)
+    return _heading(title, [values] if values else [], error)
 
 
 def _installation(c, root):
