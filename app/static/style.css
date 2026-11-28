@@ -654,6 +654,10 @@ tr[data-r]:hover .rowpick .box{border-color:var(--accent);color:var(--accent)}
 .ip-entry+.ip-entry{margin-top:var(--s1)}
 .service-form label:not(:first-of-type),.service-form button{margin-top:var(--s3)}
 .service-form input:not([type=checkbox]):not([type=hidden]){max-width:34rem}
+.service-form select{max-width:34rem}
+.service-protocols{border:0;padding:0;margin:var(--s3) 0;min-width:0}
+.service-protocols legend{margin-bottom:var(--s1);color:var(--fg2);font-size:12.5px}
+.service-form .service-protocols label{margin:0 var(--s2) 0 0}
 .server-search{margin:0 0 var(--s3);gap:var(--s2)}
 .server-search input{width:280px;max-width:100%;margin-top:0;height:30px;font-size:13px}
 #myservers .srv[hidden],[data-fitem][hidden]{display:none!important}

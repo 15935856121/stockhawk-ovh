@@ -1,0 +1,102 @@
+{% from "_macros.html" import ovh_problem, ovh_time with context %}
+{% set backup_url = request.url_for('server_backup_action', endpoint=endpoint, name=service_name) %}
+{% macro protocols(values={}) %}
+<fieldset class="service-protocols">
+  <legend>{{ _("访问协议") }}</legend>
+  <div class="row">
+    {% for key, label in [('ftp', 'FTP'), ('nfs', 'NFS'), ('cifs', 'SMB / CIFS')] %}
+    <label class="check"><input type="checkbox" name="protocol" value="{{ key }}"{% if values.get(key) %} checked{% endif %}>{{ label }}</label>
+    {% endfor %}
+  </div>
+</fieldset>
+{% endmacro %}
+<div class="grid2">
+  <section class="card">
+    <h2>{{ _("FTP 备份") }}</h2>
+    {% if not ftp_supported %}<p class="muted">{{ _("当前区域未提供 FTP 备份。") }}</p>
+    {% elif ftp_error == 'unavailable' %}
+      <p class="muted">{{ _("此服务器的备份空间尚未启用。") }}</p>
+      <form method="post" action="{{ backup_url }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="primary" name="action" value="activate">{{ _("启用 FTP 备份") }}</button>
+      </form>
+    {% elif ftp_error %}<p>{{ ovh_problem(ftp_error) }}</p>
+    {% elif ftp.ftpBackupName %}
+      <dl class="kv">
+        <dt>{{ _("主机名") }}</dt><dd class="mono wrap"><span data-private>{{ ftp.ftpBackupName }}</span></dd>
+        <dt>{{ _("已用容量") }}</dt><dd class="mono">{{ ftp.usage.value if ftp.usage else '–' }} {{ ftp.usage.unit if ftp.usage }}</dd>
+        <dt>{{ _("容量") }}</dt><dd class="mono">{{ ftp.quota.value if ftp.quota else '–' }} {{ ftp.quota.unit if ftp.quota }}</dd>
+        {% if ftp.readOnlyDate %}<dt>{{ _("转为只读的时间") }}</dt><dd>{{ ovh_time(ftp.readOnlyDate) }}</dd>{% endif %}
+      </dl>
+      <form method="post" action="{{ backup_url }}" class="service-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn" name="action" value="password" data-confirm="{{ _('确认重置备份空间的 FTP 密码？') }}">{{ _("重置 FTP 密码") }}</button>
+      </form>
+      <details>
+        <summary>{{ _("删除备份空间") }}</summary>
+        <p class="muted small">{{ _("删除会清空备份空间中的数据。") }}</p>
+        <form method="post" action="{{ backup_url }}" class="service-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label for="backup-confirm">{{ _("输入服务器名确认") }} <code class="wrap" data-private>{{ service_name }}</code></label>
+          <input id="backup-confirm" name="confirm_name" maxlength="253" autocomplete="off" required>
+          <button class="danger" name="action" value="delete-storage">{{ _("确认删除备份空间") }}</button>
+        </form>
+      </details>
+    {% else %}<p class="muted">{{ _("OVH 暂未提供此项数据。") }}</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>{{ _("云备份") }}</h2>
+    {% if cloud_error %}<p>{{ ovh_problem(cloud_error) }}</p>
+    {% elif cloud.status %}
+    <dl class="kv">
+      <dt>{{ _("状态") }}</dt><dd>{{ cloud.status.code or '–' }}</dd>
+      {% if cloud.status.reason %}<dt>{{ _("说明") }}</dt><dd class="wrap">{{ cloud.status.reason }}</dd>{% endif %}
+      {% for label, container in [(_("备份容器"), cloud.storage), (_("归档容器"), cloud.archive)] if container %}
+      <dt>{{ label }}</dt><dd class="wrap"><span class="mono" data-private>{{ container.name }}</span>{% if container.region %} · {{ container.region }}{% endif %}</dd>
+      {% endfor %}
+    </dl>
+    {% else %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}
+  </section>
+</div>
+
+{% if ftp.ftpBackupName and not ftp_error %}
+<section class="card">
+  <h2>{{ _("备份访问授权") }}</h2>
+  {% if access_error %}<p>{{ ovh_problem(access_error) }}</p>{% endif %}
+  {% for item in access %}
+  <details class="ip-block">
+    <summary>
+      <code data-private>{{ item.block }}</code>
+      {% if item.detail.isApplied is sameas false %}<span class="tag amber">{{ _("等待生效") }}</span>{% endif %}
+      {% for key, label in [('ftp','FTP'),('nfs','NFS'),('cifs','SMB')] if item.detail[key] %}
+        <span class="tag gray">{{ label }}</span>
+      {% endfor %}
+    </summary>
+    {% if item.error %}<p>{{ ovh_problem(item.error) }}</p>{% else %}
+    <form method="post" action="{{ backup_url }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="block" value="{{ item.block }}">
+      {{ protocols(item.detail) }}
+      <div class="row">
+        <button class="btn" name="action" value="update-access">{{ _("保存协议") }}</button>
+        <button class="btn" name="action" value="remove-access" data-confirm="{{ _('撤销此地址段访问备份空间的权限？') }}">{{ _("撤销授权") }}</button>
+      </div>
+    </form>
+    {% endif %}
+  </details>
+  {% else %}{% if not access_error %}<p class="muted">{{ _("暂无记录") }}</p>{% endif %}{% endfor %}
+  {% if eligible_error %}<p>{{ ovh_problem(eligible_error) }}</p>{% endif %}
+  {% if eligible %}
+  <form method="post" action="{{ backup_url }}" class="service-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="backup-block">{{ _("可授权地址段") }}</label>
+    <select id="backup-block" name="block" data-private required>
+      <option value="" disabled selected>{{ _("选择地址段") }}</option>
+      {% for value in eligible %}<option value="{{ value }}">{{ value }}</option>{% endfor %}
+    </select>
+    {{ protocols() }}
+    <button class="primary" name="action" value="add-access">{{ _("添加授权") }}</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}

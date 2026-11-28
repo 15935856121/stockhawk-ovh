@@ -71,10 +71,10 @@ def server_inspection(c, name, section):
             _details(c, root, "/virtualMac", T("虚拟 MAC"), [("macAddress", "MAC"), ("type", T("类型"))]),
             _values(c, root, "/virtualNetworkInterface", T("虚拟网卡"), T("编号")),
         ]
+
+
+def server_options(c, root):
     return [
-        _object(c, root, "/features/backupFTP", T("FTP 备份"),
-                [("ftpBackupName", T("主机名")), ("quota", T("容量")), ("usage", T("已用容量")), ("type", T("类型"))]),
-        _values(c, root, "/features/backupFTP/access", T("FTP 访问范围"), "IP"),
         _details(c, root, "/option", T("服务附加选项"), [("option", T("名称")), ("state", T("状态"))]),
     ]
 

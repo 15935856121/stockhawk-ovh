@@ -18,6 +18,7 @@ os.makedirs(os.environ["DATA_DIR"], exist_ok=True)
 
 from app import account as A  # noqa: E402
 from app import service_details as SD  # noqa: E402
+from app import server_backup as SB  # noqa: E402
 from app import server_ip as SIP  # noqa: E402
 from app import ovh_engine as E  # noqa: E402
 from app import ovh_views as V  # noqa: E402
@@ -190,7 +191,7 @@ def test_view_routes():
     from fastapi.testclient import TestClient
     from app.db import auto_migrate, SessionLocal
     from app.hardware_compare import read_measurement
-    from app.main import LANG_COOKIE, app, require_user
+    from app.main import LANG_COOKIE, app, limiter, require_user
     from app.models import User
 
     auto_migrate()
@@ -260,6 +261,22 @@ def test_view_routes():
         check(response.status_code == 303 and FakeViews.writes[-1] == ("/services/8801", {"renew": {"mode": "manual", "period": "P1Y"}}),
               "web: renewal switch preserves the exact existing period")
         server = "/servers/ovh-eu/ns3141592.ip-203-0-113.eu"
+        limiter.hits.pop("ovh_view:2", None)
+        page = client.get(server + "/inspection?section=options")
+        check(page.status_code == 200 and all(s in page.text for s in (
+            "ftpbackup.example.test", "backup-fixture", "198.51.100.128/28", "Add access rule")),
+            "web: backup inventory shows usage, cloud storage, and provider-authorized blocks")
+        total = len(FakeViews.writes)
+        response = client.post(server + "/inspection/backup", headers=headers,
+                               data={"action": "delete-storage", "confirm_name": "other", "csrf": token})
+        check(response.status_code == 400 and len(FakeViews.writes) == total,
+              "web: deleting backup storage requires the exact server name")
+        response = client.post(server + "/inspection/backup", headers=headers, follow_redirects=False,
+                               data={"action": "add-access", "block": "198.51.100.128/28", "protocol": ["ftp", "nfs"], "csrf": token})
+        check(response.status_code == 303 and response.headers.get("location") == server + "/inspection?section=options"
+              and FakeViews.writes[-1] == ("/dedicated/server/ns3141592.ip-203-0-113.eu/features/backupFTP/access",
+                                          {"ipBlock": "198.51.100.128/28", "ftp": True, "cifs": False, "nfs": True}),
+              "web: backup authorization stages exactly the selected protocols and block")
         page = client.get(server + "/inspection?section=ip")
         check(page.status_code == 200 and all(s in page.text for s in (
             "mail.example.test", "sdns.example.test", "Permanent mitigation", "Switch dedicated server")),
@@ -309,6 +326,9 @@ for bad_request in (
     lambda: SIP.change_ip_settings(service_fake, dedicated_name, "reverse-delete", "198.51.100.77"),
     lambda: SIP.change_ip_settings(service_fake, dedicated_name, "mitigation-on", "2001:db8:403:3c76::1"),
     lambda: SIP.change_ip_settings(service_fake, dedicated_name, "dns-delete", hostname="other.example.test"),
+    lambda: SB.change_backup(service_fake, dedicated_name, "ovh-eu", "add-access", "0.0.0.0/0", ("ftp",)),
+    lambda: SB.change_backup(service_fake, dedicated_name, "ovh-eu", "add-access", "198.51.100.128/28"),
+    lambda: SB.change_backup(service_fake, dedicated_name, "ovh-us", "activate"),
 ):
     before = len(service_fake.writes)
     try:
@@ -333,6 +353,13 @@ check(len(service_fake.writes) == before, "dedicated IP protection skips an alre
 SIP.change_ip_settings(service_fake, dedicated_name, "mitigation-off", "203.0.113.18")
 check(service_fake.writes[-1][0] == "/ip/203.0.113.18%2F32/mitigation/203.0.113.18",
       "dedicated IP protection disables the selected owned IPv4")
+SB.change_backup(service_fake, dedicated_name, "ovh-eu", "update-access", "203.0.113.18/32", ("cifs",))
+check(service_fake.writes[-1] == (f"/dedicated/server/{dedicated_name}/features/backupFTP/access/203.0.113.18%2F32",
+                                {"ftp": False, "cifs": True, "nfs": False}),
+      "backup authorization encodes CIDR and updates the current ACL")
+SB.change_backup(service_fake, "ns5012345.ip-198-51-100.net", "ovh-eu", "activate")
+check(service_fake.writes[-1] == ("/dedicated/server/ns5012345.ip-198-51-100.net/features/backupFTP", {}),
+      "FTP activation is requested for an owned server with no existing space")
 with patch.object(service_fake, "get", return_value={"billing": {"renew": {"capacities": {"mode": ["automatic"]},
                   "current": {"mode": "automatic", "period": "P1Y"}}}}) as read:
     read.side_effect = [[vps_name], {"serviceId": 8801, "renew": {"forced": False}}, read.return_value]

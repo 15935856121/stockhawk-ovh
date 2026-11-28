@@ -269,6 +269,17 @@ class FakeAccountOVH:
                 return {"type": "diskReplacement", "date": _iso(5)}
             if rest == "features/firewall":
                 return {"enabled": False, "mode": "manual", "model": "example"}
+            if rest == "features/backupFTP" and s["info"]["ip"] == "203.0.113.18":
+                return {"ftpBackupName": "ftpbackup.example.test", "type": "included",
+                        "quota": {"value": 500, "unit": "GB"}, "usage": {"value": 13, "unit": "GB"}}
+            if rest == "features/backupFTP/access":
+                return ["203.0.113.18/32"]
+            if rest == "features/backupFTP/access/203.0.113.18%2F32":
+                return {"ftp": True, "nfs": False, "cifs": False, "isApplied": True}
+            if rest == "features/backupFTP/authorizableBlocks":
+                return ["203.0.113.18/32", "198.51.100.128/28"]
+            if rest == "features/backupCloud":
+                return {"status": {"code": "ok"}, "storage": {"name": "backup-fixture", "region": "GRA"}}
             if rest == "features/ipmi":
                 return {"supportedFeatures": {"kvmipHtml5URL": False, "serialOverLanURL": True}}
             if rest == "features/ipmi/access":
