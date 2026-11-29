@@ -151,8 +151,8 @@ errs = notify.send_card(2, {**info, "name": "KS-LE-B <beta> & co"}, ref="native:
 method, request = calls[0]
 rich = request["rich_message"]["html"]
 ok("native: one rich message with a selectable two-column table and no photo",
-   errs == [] and len(calls) == 1 and method == "sendRichMessage" and rich.startswith("<h3>补货 · KS-LE-B")
-   and "<table bordered compact>" in rich and "&lt;beta&gt; &amp; co" in rich and "<img" not in rich, rich)
+   errs == [] and len(calls) == 1 and method == "sendRichMessage" and rich.startswith("<h2>补货 · KS-LE-B")
+   and "<table bordered striped compact>" in rich and "&lt;beta&gt; &amp; co" in rich and "<img" not in rich, rich)
 ok("native: the order buttons are still sent with the card", len(request["reply_markup"]["inline_keyboard"]) == 2)
 retained_id = notify._cards["native:1"]["mid"]
 calls.clear()

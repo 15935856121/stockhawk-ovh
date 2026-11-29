@@ -21,7 +21,7 @@ class TelegramCard:
 
     def render_rich(self, *, sold_at: str = "") -> dict[str, str]:
         """Build an InputRichMessage with client-rendered, selectable table cells."""
-        sections = [f"<h3>{_text(self.title, 180)}</h3>"]
+        sections = [f"<h2>{_text(self.title, 180)}</h2>"]
         rows = []
         for label, value in self.fields:
             if not value:
@@ -31,13 +31,22 @@ class TelegramCard:
                 heading, detail = f"<s>{heading}</s>", f"<s>{detail}</s>"
             rows.append(f"<tr><td valign=\"top\"><b>{heading}</b></td><td>{detail}</td></tr>")
         if rows:
-            sections.append("<table bordered compact>" + "".join(rows) + "</table>")
+            sections.append("<table bordered striped compact>" + "".join(rows) + "</table>")
+        notes = []
         for note in self.notes:
             if note:
                 text = _text(note, 1800).replace("\n", "<br>")
                 if sold_at:
                     text = f"<s>{text}</s>"
-                sections.append(f"<p>{text}</p>")
+                notes.append(f"<p>{text}</p>")
+        if notes:
+            expanded = sum(len(note) for note in notes) > 320
+            if expanded:
+                sections.append("<details><summary>" + _text(T("详情"), 45) + "</summary>" + "".join(notes) + "</details>")
+            elif rows:
+                sections.append("<blockquote>" + "".join(notes) + "</blockquote>")
+            else:
+                sections.extend(notes)
         if self.context:
             sections.append("<footer>" + _text(self.context, 220).replace("\n", "<br>") + "</footer>")
         if sold_at:

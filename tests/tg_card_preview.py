@@ -28,11 +28,13 @@ CSS = """
   .messages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
   .message{min-width:0}
   .bubble{padding:16px;border:1px solid #d9dfe9;border-radius:14px;background:#fff;overflow-wrap:anywhere}
-  .bubble h3{margin:0 0 12px;font-size:16px}
+  .bubble h2{margin:0 0 12px;font-size:17px}
   .bubble p{margin:10px 0}
   .bubble table{width:100%;border-collapse:collapse}
   .bubble td{border:1px solid #d9dfe9;padding:6px 8px}
   .bubble td:first-child{font-size:13px;width:29%}
+  .bubble tr:nth-child(2n){background:#f5f8fc}
+  .bubble blockquote{margin:12px 0;padding:4px 10px;background:#edf4ff;border-radius:7px}
   .bubble footer{margin-top:8px;color:#4b596d;font-size:13px}
   .bubble i{font-size:13px;color:#4b596d;font-style:normal}
   .bubble s{color:#526077}
