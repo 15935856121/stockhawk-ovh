@@ -97,6 +97,7 @@ class FakeViews(F):
     root = "/dedicated/server/ns3141592.ip-203-0-113.eu/networkInterfaceController"
     writes = []
     pending_install = False
+    pending_reboot = False
 
     def post(self, path, **kwargs):
         self.writes.append((path, kwargs))
@@ -106,6 +107,8 @@ class FakeViews(F):
             return "https://console.example.ovhcloud.com/fixture"
         if path.endswith("/features/ipmi/access"):
             return {"taskId": 801, "status": "done"}
+        if path.endswith("/reboot"):
+            return {"taskId": 802}
         return {"id": 91}
 
     def put(self, path, **kwargs):
@@ -125,6 +128,8 @@ class FakeViews(F):
             ]}
         if self.pending_install and path == dedicated + "/task/800":
             return {"function": "reinstallServer", "status": "doing"}
+        if self.pending_reboot and path == dedicated + "/task/801":
+            return {"function": "hardReboot", "status": "doing"}
         if path == self.root:
             return [self.mac]
         if path == f"{self.root}/{self.mac}":
@@ -275,8 +280,9 @@ def test_view_routes():
         limiter.hits.pop("ovh_view:2", None)
         detail = client.get(server)
         check(detail.status_code == 200 and all(marker in detail.text for marker in
-              ("Power on", "Disk group 2", "Keep the data on other disk groups", "disk_revision")),
-              "web: reinstallation shows the server's current disk groups and OVH power state")
+              ("Power on", "Disk group 2", "Keep the data on other disk groups", "disk_revision",
+               "Restart into rescue", "Restart from disk", 'href="#task-801"')),
+              "web: server detail shows rescue actions, reboot task, power state and disk groups")
         page = client.get(server + "/inspection")
         check(page.status_code == 200 and "Datacenter maintenance fixture" in page.text and "2 min 5 sec" in page.text,
               "web: maintenance shows ongoing work and elapsed installation time")
@@ -408,6 +414,32 @@ check(service_fake.writes[-1][1]["storage"] == [{"diskGroupId": 2, "partitioning
       "reinstall targets the selected disk group and preserves every other group")
 A.request_debian_install(service_fake, dedicated_name, "debian12_64", public_key)
 check("storage" not in service_fake.writes[-1][1], "reinstall preserves the API default without a disk selection")
+
+root = f"/dedicated/server/{dedicated_name}"
+check(A.switch_boot_and_reboot(service_fake, dedicated_name, 1, 2, public_key) == 802
+      and service_fake.writes[-2:] == [(root, {"bootId": 2, "rescueSshKey": public_key}), (root + "/reboot", {})],
+      "rescue startup saves the verified SSH key before requesting exactly one reboot")
+check(A.switch_boot_and_reboot(service_fake, dedicated_name, 1, 2) == 802
+      and service_fake.writes[-2] == (root, {"bootId": 2, "rescueMail": "ops@example.org"}),
+      "rescue startup uses the verified account contact when no key is entered")
+for current, pending, error in ((2, False, A.BootChanged), (1, True, A.RebootInProgress)):
+    service_fake.pending_reboot = pending
+    before = len(service_fake.writes)
+    try:
+        A.switch_boot_and_reboot(service_fake, dedicated_name, current, 2, public_key)
+    except error:
+        check(len(service_fake.writes) == before, "rescue never writes when the confirmation is stale or reboot is active")
+    else:
+        check(False, "rescue never writes when the confirmation is stale or reboot is active")
+service_fake.pending_reboot = False
+with patch.object(service_fake, "post", side_effect=TimeoutError) as send_reboot:
+    try:
+        A.switch_boot_and_reboot(service_fake, dedicated_name, 1, 1)
+    except A.BootSavedRebootUnconfirmed:
+        check(send_reboot.call_count == 1 and service_fake.writes[-1] == (root, {"bootId": 1}),
+              "partial disk reboot is reported with the saved boot mode and no replay")
+    else:
+        check(False, "partial disk reboot is reported with the saved boot mode and no replay")
 with patch.object(service_fake, "get", return_value={"billing": {"renew": {"capacities": {"mode": ["automatic"]},
                   "current": {"mode": "automatic", "period": "P1Y"}}}}) as read:
     read.side_effect = [[vps_name], {"serviceId": 8801, "renew": {"forced": False}}, read.return_value]

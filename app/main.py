@@ -1926,12 +1926,15 @@ async def save_server_measurement(endpoint: str, name: str, request: Request, us
     return redirect(f"/servers/{endpoint}/{name}/comparison")
 
 
+server_actions_pending: set[tuple[str, str]] = set()
+
+
 @app.post("/servers/{endpoint}/{name}/actions")
 async def server_action(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
     form = await form_csrf(request)
     c = _server_client(user, endpoint, name)
     action = form.get("action")
-    if action not in ("boot", "reboot", "install"):
+    if action not in ("boot", "reboot", "install", "boot-restart"):
         raise HTTPException(400)
     target = f"/servers/{endpoint}/{name}"
     if action == "install" and form.get("confirm_name") != name:
@@ -1940,9 +1943,14 @@ async def server_action(endpoint: str, name: str, request: Request, user: User =
     if not limiter.check(f"server_action:{user.id}:{endpoint}:{name}", 3, 60):
         flash(request, T("操作过于频繁，请稍后再试"), "err")
         return redirect(target)
-    if action == "install" and not limiter.check(f"server_install:{user.id}:{endpoint}:{name}", 1, 20):
+    if action in ("install", "boot-restart") and not limiter.check(f"server_disruptive:{user.id}:{endpoint}:{name}", 1, 20):
         flash(request, T("操作过于频繁，请稍后再试"), "err")
         return redirect(target)
+    service = (endpoint, name)
+    if service in server_actions_pending:
+        flash(request, T("这台服务器已有操作在提交，请稍后再试。"), "err")
+        return redirect(target)
+    server_actions_pending.add(service)
     try:
         if action == "boot":
             boot_id = _f(form, "boot_id", int, None)
@@ -1955,6 +1963,15 @@ async def server_action(endpoint: str, name: str, request: Request, user: User =
             task_id = await asyncio.to_thread(A.request_server_reboot, c, name)
             audit(request, user.id, "server_reboot", f"{endpoint}/{name} task={task_id}")
             flash(request, T("已提交重启请求（OVH 任务 #{0}）", task_id) if task_id else T("已提交重启请求"))
+        elif action == "boot-restart":
+            current_boot, target_boot = (_f(form, field, int, None) for field in ("current_boot", "target_boot"))
+            if current_boot is None or target_boot is None:
+                raise A.InvalidBoot()
+            task_id = await asyncio.to_thread(A.switch_boot_and_reboot, c, name, current_boot, target_boot,
+                                              str(form.get("rescue_public_key") or "").strip())
+            audit(request, user.id, "server_boot_restart", f"{endpoint}/{name} boot={target_boot} task={task_id}")
+            flash(request, T("已保存启动项并提交重启（OVH 任务 #{0}）", task_id)
+                  if task_id else T("已保存启动项并提交重启。"))
         else:
             system = form.get("system") or ""
             disk_group = _f(form, "install_group", int, None)
@@ -1971,6 +1988,15 @@ async def server_action(endpoint: str, name: str, request: Request, user: User =
         flash(request, T("请粘贴一行有效的 OpenSSH 公钥"), "err")
     except A.InvalidRescueMode:
         flash(request, T("请先选择救援启动方式，再填写救援公钥"), "err")
+    except A.BootChanged:
+        flash(request, T("启动项已变化，请刷新页面后重新确认。"), "err")
+    except A.RebootInProgress:
+        flash(request, T("OVH 正在处理这台机器的重启任务，请等待完成。"), "err")
+    except A.RescueMailMissing:
+        flash(request, T("OVH 没有返回有效的联系邮箱，请填写救援 SSH 公钥。"), "err")
+    except A.BootSavedRebootUnconfirmed:
+        audit(request, user.id, "server_boot_restart_unconfirmed", f"{endpoint}/{name} boot={target_boot}")
+        flash(request, T("启动项已保存，OVH 未确认重启结果。请先查看最近的 OVH 任务。"), "err")
     except A.InvalidInstallTemplate:
         flash(request, T("请选择这台服务器支持的 Debian 版本"), "err")
     except A.InvalidInstallStorage:
@@ -1982,6 +2008,8 @@ async def server_action(endpoint: str, name: str, request: Request, user: User =
     except Exception:
         audit(request, user.id, "server_action_unknown", f"{endpoint}/{name} {action}")
         flash(request, T("OVH 未确认操作结果，请核对当前状态和最近任务"), "err")
+    finally:
+        server_actions_pending.discard(service)
     return redirect(target)
 
 

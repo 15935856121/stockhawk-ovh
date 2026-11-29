@@ -85,6 +85,22 @@ class InvalidRescueMode(Exception):
     pass
 
 
+class BootChanged(Exception):
+    pass
+
+
+class RebootInProgress(Exception):
+    pass
+
+
+class RescueMailMissing(Exception):
+    pass
+
+
+class BootSavedRebootUnconfirmed(Exception):
+    pass
+
+
 class InvalidInstallTemplate(Exception):
     pass
 
@@ -378,7 +394,9 @@ def fetch_server_detail(c, name: str) -> dict:
                           "done": _parse_iso_dt(task.get("doneDate")),
                           "updated": _parse_iso_dt(task.get("lastUpdate"))})
     templates = _debian_templates(_soft(c, path + "/install/compatibleTemplates", {}) or {})
-    return {"server": server, "boots": boots, "current_boot": current_boot, "tasks": tasks, "install_templates": templates}
+    last_reboot = next((task for task in tasks if task["function"] == "hardReboot"), None)
+    return {"server": server, "boots": boots, "current_boot": current_boot, "tasks": tasks,
+            "last_reboot": last_reboot, "install_templates": templates}
 
 
 def change_server_boot(c, name: str, boot_id: int, rescue_key: str = "") -> None:
@@ -401,6 +419,10 @@ def change_server_boot(c, name: str, boot_id: int, rescue_key: str = "") -> None
 
 def request_server_reboot(c, name: str) -> int | None:
     path = _owned_server_path(c, name)
+    return _reboot(c, path)
+
+
+def _reboot(c, path: str) -> int | None:
     try:
         result = c.post(path + "/reboot") or {}
     except Exception as e:
@@ -408,6 +430,41 @@ def request_server_reboot(c, name: str) -> int | None:
             raise Denied() from None
         raise
     return result.get("taskId")
+
+
+def switch_boot_and_reboot(c, name: str, current_boot: int, target_boot: int, rescue_key: str = "") -> int | None:
+    path = _owned_server_path(c, name)
+    current = _get(c, path) or {}
+    if current.get("bootId") != current_boot:
+        raise BootChanged()
+    if target_boot not in (_get(c, path + "/boot") or []):
+        raise InvalidBoot(target_boot)
+    target = _get(c, f"{path}/boot/{target_boot}") or {}
+    mode = target.get("bootType")
+    if mode not in ("rescue", "harddisk") or (rescue_key and mode != "rescue"):
+        raise InvalidRescueMode()
+    tasks = _get(c, path + "/task", function="hardReboot") or []
+    if tasks and (_get(c, f"{path}/task/{max(tasks)}") or {}).get("status") in ("todo", "init", "doing"):
+        raise RebootInProgress()
+    changes = {"bootId": target_boot}
+    if mode == "rescue":
+        if rescue_key:
+            changes["rescueSshKey"] = _public_ssh_key(rescue_key)
+        else:
+            contact = (_get(c, "/me") or {}).get("email") or ""
+            if not isinstance(contact, str) or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", contact):
+                raise RescueMailMissing()
+            changes["rescueMail"] = contact
+    try:
+        c.put(path, **changes)
+    except Exception as e:
+        if _is_denied(e):
+            raise Denied() from None
+        raise
+    try:
+        return _reboot(c, path)
+    except Exception as e:
+        raise BootSavedRebootUnconfirmed() from e
 
 
 def request_debian_install(c, name: str, system: str, public_key: str, *,

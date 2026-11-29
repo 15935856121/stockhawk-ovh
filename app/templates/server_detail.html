@@ -137,7 +137,6 @@
     <div class="subpanel danger-box">
       <h3>{{ ic("poweroff") }} {{ _("硬件重启") }}</h3>
       <p class="muted small">{{ _("向 OVH 机房提交硬重启（Hard Reboot）指令，服务器会立即断电重启，运行中的业务会短暂中断。") }}</p>
-      <p class="muted small">{{ _("如需进入救援系统（Rescue），请先在左侧保存救援启动方式，再点击下方重启。") }}</p>
       <form method="post" action="{{ request.url_for('server_action', endpoint=endpoint, name=server.name) }}" style="margin-top:auto;padding-top:8px">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="action" value="reboot">
@@ -145,6 +144,39 @@
       </form>
     </div>
   </div>
+  {% if last_reboot %}
+  <p class="muted small">
+    {{ _("最近一次硬重启") }} · <a href="#task-{{ last_reboot.id }}">#{{ last_reboot.id }}</a>
+    · {{ last_reboot.statusCn }}{% if last_reboot.done or last_reboot.started %} · {{ (last_reboot.done or last_reboot.started)|lt }}{% endif %}
+  </p>
+  {% endif %}
+  {% set rescue_boots = boots|selectattr('rescue')|list %}
+  {% set disk_boots = boots|selectattr('bootType', 'equalto', 'harddisk')|list %}
+  {% if current_boot and (rescue_boots or disk_boots) %}
+  <details>
+    <summary>{{ _("进出救援模式") }}</summary>
+    <p class="muted small">{{ _("提交后会立即重启。请通过 SSH 或网页控制台确认启动后的系统。") }}</p>
+    <div class="grid2">
+      {% for mode, choices in [('rescue', rescue_boots), ('disk', disk_boots)] if choices %}
+      <form method="post" action="{{ request.url_for('server_action', endpoint=endpoint, name=server.name) }}" class="service-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="action" value="boot-restart">
+        <input type="hidden" name="current_boot" value="{{ current_boot.id }}">
+        <label for="quick-{{ mode }}">{{ _("救援启动项") if mode == 'rescue' else _("硬盘启动项") }}</label>
+        <select id="quick-{{ mode }}" name="target_boot" required>
+          {% for boot in choices %}<option value="{{ boot.id }}"{% if boot.id == current_boot.id %} selected{% endif %}>{{ boot.label }}</option>{% endfor %}
+        </select>
+        {% if mode == 'rescue' %}
+        <label for="quick-rescue-key">{{ _("救援 SSH 公钥（可选）") }}</label>
+        <textarea id="quick-rescue-key" name="rescue_public_key" class="mono" rows="2" maxlength="4096" spellcheck="false" aria-describedby="quick-rescue-hint"></textarea>
+        <p id="quick-rescue-hint" class="muted small">{{ _("留空时向 OVH 账户联系邮箱发送救援通知，并保留已登记的公钥。") }}</p>
+        {% endif %}
+        <button class="danger" data-confirm="{{ _('确认重启这台服务器并应用所选启动项？') }}">{{ _("重启进入救援") if mode == 'rescue' else _("重启到硬盘") }}</button>
+      </form>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
 </section>
 
 {% if install_templates %}
@@ -209,7 +241,7 @@
     <tbody>
       {% for task in tasks %}
       {% set tcls = {'done': 'green', 'doing': 'cyan', 'init': 'amber', 'todo': 'amber', 'customerError': 'red', 'ovhError': 'red', 'cancelled': 'gray'}.get(task.status, 'gray') %}
-      <tr>
+      <tr id="task-{{ task.id }}">
         <td class="mono">#{{ task.id }}</td>
         <td><b>{{ task.functionCn or task.function or '–' }}</b>{% if task.function and task.functionCn != task.function %} <code class="pc">{{ task.function }}</code>{% endif %}</td>
         <td><span class="tag {{ tcls }}">{{ task.statusCn or task.status or '–' }}</span></td>

@@ -298,7 +298,7 @@ class FakeAccountOVH:
                 assert kw["type"] == "serialOverLanURL"
                 return {"value": "https://console.example.ovhcloud.com/fixture"}
             if rest == "task":
-                return [800] if kw.get("function") == "reinstallServer" else [801, 800]
+                return {"reinstallServer": [800], "hardReboot": [801]}.get(kw.get("function"), [801, 800])
             if rest == "task/801":
                 return {"function": "hardReboot", "status": "done", "comment": "Reboot completed cleanly",
                         "startDate": _iso(1, 8), "doneDate": _iso(1, 8)}
