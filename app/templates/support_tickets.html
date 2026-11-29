@@ -5,6 +5,19 @@
   <a class="btn" href="/ovh?endpoint={{ endpoint }}">{{ _("OVH 账户") }}</a>
 </div>
 <section class="card">
+  <h2>{{ _("OVH 官方在线客服") }}</h2>
+  {% if official_chat %}
+  <form method="post" action="{{ request.url_for('support_chat', endpoint=endpoint) }}" target="_blank" rel="noopener noreferrer" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button name="product" value="dedicated">{{ _("独服客服") }}</button>
+    <button name="product" value="vps">{{ _("VPS 客服") }}</button>
+    <span class="muted small">{{ _("使用当前 OVH 账户打开官方英文聊天窗口。") }}</span>
+  </form>
+  {% else %}
+  <a class="btn" href="https://support.us.ovhcloud.com/hc/en-us" target="_blank" rel="noopener noreferrer">{{ _("打开 OVH 美国帮助中心") }}</a>
+  {% endif %}
+</section>
+<section class="card">
   <form method="get" action="{{ request.url_for('support_index', endpoint=endpoint) }}" class="row ovh-tools">
     {% if server %}<input type="hidden" name="server" value="{{ server }}">{% endif %}
     <label for="ticket-query">{{ _("工单标题") }}</label><input id="ticket-query" type="search" name="q" value="{{ q }}" maxlength="160">

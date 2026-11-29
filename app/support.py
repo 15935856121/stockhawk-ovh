@@ -1,5 +1,6 @@
 """OVH support tickets for the selected account."""
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlencode
 
 from . import account as A
 from . import ovh_views as OV
@@ -8,6 +9,9 @@ from .i18n import T, TDict
 PAGE_SIZE = 20
 CATEGORIES = TDict({"assistance": "咨询协助", "billing": "账单问题", "incident": "故障事件"})
 PRODUCTS = TDict({"dedicated": "独立服务器", "vps": "VPS", "publiccloud": "公有云", "domain": "域名", "network": "网络"})
+CHAT_REGIONS = {"ovh-eu": "EU", "ovh-ca": "CA"}
+CHAT_PRODUCTS = frozenset({"dedicated", "vps"})
+CHAT_URL = "https://agent-chat.ovhcloud.com/sn_va_web_client_app_embed.do"
 
 
 class InvalidTicket(ValueError):
@@ -56,6 +60,24 @@ def _post(c, path, **params):
         if A._is_denied(exc):
             raise A.Denied() from None
         raise
+
+
+def official_chat(c, endpoint, product):
+    if endpoint not in CHAT_REGIONS or product not in CHAT_PRODUCTS:
+        raise InvalidTicket(T("请选择当前区域支持的在线客服。"))
+    me = A._get(c, "/me") or {}
+    if not (me.get("nichandle") or me.get("customerCode")):
+        raise InvalidTicket(T("OVH 未返回可用的客户编号。"))
+    response = _post(c, "/auth/token") or {}
+    token = response.get("token")
+    if not isinstance(token, str) or not token or len(token) > 8192 or any(char.isspace() for char in token):
+        raise InvalidTicket(T("OVH 未返回有效的聊天会话。"))
+    params = {
+        "session_id": token, "queue": product, "region": CHAT_REGIONS[endpoint],
+        "language": "en", "requester_session_language": "en", "branding_key": "adrielly",
+        "live_agent_only": "false", "skip_load_history": "false",
+    }
+    return CHAT_URL + "?" + urlencode({f"sysparm_{key}": value for key, value in params.items()})
 
 
 def create_ticket(c, subject, body, category, product, service_name):

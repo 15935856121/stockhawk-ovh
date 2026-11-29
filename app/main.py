@@ -1523,7 +1523,25 @@ async def support_index(endpoint: str, request: Request, page: int = 1, status: 
         await _read_service_view(A._owned_server_path, c, server)
     view = await asyncio.to_thread(SP.list_tickets, c, page, status, q.strip())
     return render(request, "support_tickets.html", user, endpoint=endpoint, page=page, status=status, q=q,
-                  categories=SP.CATEGORIES, products=SP.PRODUCTS, server=server, **view)
+                  categories=SP.CATEGORIES, products=SP.PRODUCTS, server=server,
+                  official_chat=endpoint in SP.CHAT_REGIONS, **view)
+
+
+@app.post("/ovh/{endpoint}/support/chat")
+async def support_chat(endpoint: str, request: Request, user: User = Depends(require_user)):
+    form = await form_csrf(request)
+    c = _ovh_account_client(user, endpoint)
+    if not limiter.check(f"ovh_chat:{user.id}:{endpoint}", 3, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    try:
+        url = await asyncio.to_thread(SP.official_chat, c, endpoint, str(form.get("product") or ""))
+    except SP.InvalidTicket as e:
+        raise HTTPException(400, str(e)) from None
+    except A.Denied:
+        raise HTTPException(403, T("在线客服需要 OVH 密钥具备 GET /me 和 POST /auth/token 权限。")) from None
+    except Exception:
+        raise HTTPException(502, T("暂时无法取得 OVH 官方聊天会话。")) from None
+    return RedirectResponse(url, status_code=303, headers={"Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer"})
 
 
 @app.get("/ovh/{endpoint}/support/{ticket_id}", response_class=HTMLResponse)

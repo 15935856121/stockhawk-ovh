@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("SECRET_KEY", "x" * 40)
@@ -103,6 +104,8 @@ class FakeViews(F):
         self.writes.append((path, kwargs))
         if path == "/support/tickets/create":
             return {"ticketId": 102}
+        if path == "/auth/token":
+            return {"token": "fixture-chat+/="}
         if path.endswith("/getConsoleUrl"):
             return "https://console.example.ovhcloud.com/fixture"
         if path.endswith("/features/ipmi/access"):
@@ -288,10 +291,27 @@ def test_view_routes():
               "web: maintenance shows ongoing work and elapsed installation time")
         support = client.get("/ovh/ovh-eu/support", params={"server": server.split("/")[-1]})
         check(support.status_code == 200 and 'value="dedicated" selected' in support.text
-              and 'name="service_name" maxlength="253" value="ns3141592.ip-203-0-113.eu"' in support.text,
+              and 'name="service_name" maxlength="253" value="ns3141592.ip-203-0-113.eu"' in support.text
+              and "OVH live chat" in support.text,
               "web: opening a ticket from a dedicated server prepopulates the selected service")
         check(client.get("/ovh/ovh-eu/support?server=unowned.example.test").status_code == 404,
               "web: support prefilling rejects a server outside the account")
+        chat_path = "/ovh/ovh-eu/support/chat"
+        before_chat = len(FakeViews.writes)
+        response = client.post(chat_path, headers=headers, data={"product": "dedicated"})
+        check(response.status_code == 400 and len(FakeViews.writes) == before_chat,
+              "web: the official chat session requires CSRF")
+        response = client.post(chat_path, headers=headers, data={"product": "unrelated", "csrf": token})
+        check(response.status_code == 400 and len(FakeViews.writes) == before_chat,
+              "web: the chat session rejects unrelated queues")
+        response = client.post(chat_path, headers=headers, follow_redirects=False, data={"product": "dedicated", "csrf": token})
+        launch = urlsplit(response.headers.get("location", ""))
+        parameters = parse_qs(launch.query)
+        check(response.status_code == 303 and launch.hostname == "agent-chat.ovhcloud.com"
+              and parameters.get("sysparm_session_id") == ["fixture-chat+/="] and parameters.get("sysparm_region") == ["EU"]
+              and parameters.get("sysparm_queue") == ["dedicated"] and len(FakeViews.writes) == before_chat + 1
+              and "no-store" in response.headers.get("cache-control", "") and response.headers.get("referrer-policy") == "no-referrer",
+              "web: chat launches exactly one session on the official origin with the selected account and product")
         page = client.get(server + "/inspection?section=options")
         check(page.status_code == 200 and all(s in page.text for s in (
             "ftpbackup.example.test", "backup-fixture", "198.51.100.128/28", "Add access rule", "2000 Mbps", "failover")),
