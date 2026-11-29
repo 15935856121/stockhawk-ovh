@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import StreamingResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
@@ -44,6 +44,7 @@ from . import server_ip as SIP
 from . import restock_history as RH
 from . import install_storage as IS
 from . import server_virtual as SV
+from . import telegram_download as TD
 from . import support as SP
 from . import order_payments as OP
 from . import hardware_compare as HW
@@ -51,7 +52,7 @@ from . import fx as FX
 from . import labels as LB
 from . import pricing as P
 from . import dcmap as DCM
-from .i18n import T, TDict, get_lang, js_catalog, norm, set_lang, tr
+from .i18n import T, TDict, get_lang, js_catalog, lang_scope, norm, set_lang, tr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 TZ = ZoneInfo(config.APP_TZ)
@@ -674,6 +675,27 @@ async def keys_delete(request: Request, user: User = Depends(require_user), db: 
 
 
 # ---------------------------------------------------------------- notifications
+@app.get("/telegram/share/{token}", response_class=Response)
+def telegram_share_download(token: str, request: Request):
+    if not limiter.check(f"telegram_share:{client_ip(request)}", 60, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    shared = TD.load(token)
+    if not shared:
+        raise HTTPException(404, T("图片下载链接无效或已过期。"))
+    card, language = shared
+    try:
+        from .telegram_export import render_png
+        with lang_scope(language):
+            image = render_png(card)
+    except (ImportError, OSError):
+        raise HTTPException(503, T("暂时无法生成 PNG，请下载 Telegram 消息中的图片附件。")) from None
+    return Response(image, media_type="image/png", headers={
+        "Content-Disposition": 'attachment; filename="server-config.png"',
+        "Cache-Control": "private, no-store",
+        "Referrer-Policy": "no-referrer",
+    })
+
+
 @app.get("/notify", response_class=HTMLResponse)
 def notify_page(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
     ns = db.get(NotifySetting, user.id)

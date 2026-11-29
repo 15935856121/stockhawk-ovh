@@ -17,6 +17,7 @@ TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
 ALLOWED_ORIGINS = {o.strip().rstrip("/").lower() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
 CATALOG_TTL = int(os.environ.get("CATALOG_TTL", "3600"))
 LOG_KEEP_PER_TASK = int(os.environ.get("LOG_KEEP_PER_TASK", "3000"))
+TELEGRAM_DOWNLOAD_ORIGIN = os.environ.get("TELEGRAM_DOWNLOAD_ORIGIN", "").strip()
 
 if not SECRET_KEY or len(SECRET_KEY) < 32:
     raise SystemExit("SECRET_KEY is missing or too short (at least 32 characters). Generate one: python -c \"import secrets;print(secrets.token_urlsafe(48))\"")

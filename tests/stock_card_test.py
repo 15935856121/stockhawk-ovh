@@ -4,6 +4,8 @@ import json, os, re, sys, tempfile, threading, time, types
 from dataclasses import replace
 from io import BytesIO
 from json import loads
+from unittest.mock import patch
+from urllib.parse import urlsplit
 from PIL import Image
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
@@ -22,6 +24,7 @@ from app.db import SessionLocal, auto_migrate  # noqa: E402
 from app.models import NotifySetting, User  # noqa: E402
 from app.security import enc  # noqa: E402
 from app import notify, stockcard, worker  # noqa: E402
+from app import config, telegram_download  # noqa: E402
 from app.i18n import T, lang_scope  # noqa: E402
 from app.telegram_message import TelegramCard  # noqa: E402
 from app.telegram_export import render_png  # noqa: E402
@@ -201,6 +204,33 @@ method, request = calls[0]
 ok("native: order card provides a separate OVH order button",
    method == "sendRichMessage" and "已下单" in request["rich_message"]["html"]
    and request["reply_markup"]["inline_keyboard"][0][0]["text"] == "查看 OVH 订单")
+
+from fastapi.testclient import TestClient
+from app.main import app
+
+with patch.object(config, "TELEGRAM_DOWNLOAD_ORIGIN", "https://downloads.example.test"):
+    calls.clear()
+    notify.send_test(2, "delivered")
+    _, payload = calls[0]
+    button = payload["reply_markup"]["inline_keyboard"][-1][0]
+    url = urlsplit(button["url"])
+    token = url.path.rsplit("/", 1)[1]
+    share, language = telegram_download.load(token)
+    with lang_scope("zh"):
+        expected_share = notify.sample_telegram_card("delivered").share
+    ok("native: download button points to a signed share-only snapshot",
+       button["text"] == "下载脱敏图片" and url.hostname == "downloads.example.test" and language == "zh"
+       and share == expected_share)
+    client = TestClient(app)
+    response = client.get(url.path)
+    ok("native: the download URL returns a PNG attachment without login",
+       response.status_code == 200 and response.headers["content-type"] == "image/png"
+       and response.headers["content-disposition"] == 'attachment; filename="server-config.png"'
+       and response.content == uploads[-1][1])
+    prefix, signature = url.path.rsplit(".", 1)
+    edited = prefix + "." + ("B" if signature[0] == "A" else "A") + signature[1:]
+    ok("native: a changed download link cannot access the export", client.get(edited).status_code == 404)
+    client.close()
 
 
 def rejected_attachment(url, json=None, data=None, files=None, timeout=None):

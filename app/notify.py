@@ -20,6 +20,7 @@ from .security import dec
 from .i18n import T, TDict, lang_scope, norm, relang
 from . import stockcard
 from .telegram_message import ShareCard, TelegramCard
+from .telegram_download import url_for as share_url_for
 
 log = logging.getLogger("notify")
 
@@ -108,11 +109,21 @@ def _send_rich(token, method, payload, share: ShareCard | None):
                 **content, "html": content["html"] + '\n<tg-document src="tg://document?id=share-png"/>',
                 "media": [{"id": "share-png", "media": {"type": "document", "media": "attach://share_png"}}],
             }
-            result, error = tg_call(token, method, {**payload, "rich_message": with_image},
-                                    attachment=(T("保存脱敏图片.png"), png, "image/png"))
+            buttons = payload.get("reply_markup", {}).get("inline_keyboard", [])
+            prepared = payload
+            if url := share_url_for(share):
+                prepared = {**payload, "reply_markup": {"inline_keyboard": [
+                    *buttons, [{"text": T("下载脱敏图片"), "url": url}],
+                ]}}
+            attachment = (T("保存脱敏图片.png"), png, "image/png")
+            result, error = tg_call(token, method, {**prepared, "rich_message": with_image}, attachment=attachment)
+            if url and any(detail in error.lower() for detail in ("button_url_invalid", "wrong http url")):
+                prepared = payload
+                result, error = tg_call(token, method, {**prepared, "rich_message": with_image}, attachment=attachment)
             if not _rich_rejected(error) and "chat_send_docs_forbidden" not in error.lower():
                 return result, error
             log.warning("Telegram rejected the share attachment: %s", error)
+            payload = prepared
     return tg_call(token, method, payload)
 
 
