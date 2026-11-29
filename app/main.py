@@ -32,7 +32,7 @@ from .models import AppSetting, AuditLog, Credential, NotifySetting, Order, Task
 from .notify import CATEGORIES, CATEGORY_HELP, send_test as notify_send_test
 from .netguard import check_url
 from .tracker import tracker, check_order, requeue_unverified_deliveries
-from .poller import fetch_once, hub
+from .poller import fetch_once, hub, public_inventory
 from .proxy import CloudflareProxy
 from .security import SESSION_SECRET, USERNAME_RE, check_password, csrf_ok, dec, enc, hash_password, mask, new_csrf, password_problem
 from .worker import manager
@@ -810,6 +810,47 @@ async def api_availability(endpoint: str, plan: str, user: User = Depends(requir
     rows = E.live_stock(plan, None, data)
     return {"plan": plan, "configs": len(data),
             "in_stock": [{"memory": r["memory"], "storage": r["storage"], "datacenters": r["datacenters"]} for r in rows]}
+
+
+def _prelisting_candidates(inventory, listed, term):
+    candidates = {}
+    for row in inventory:
+        if not isinstance(row, dict):
+            continue
+        code, memory, storage = (row.get(key) or "" for key in ("planCode", "memory", "storage"))
+        if not all(isinstance(x, str) for x in (code, memory, storage)):
+            continue
+        if code in listed or not re.fullmatch(r"[A-Za-z0-9_.-]{2,80}", code) or term not in f"{code} {memory} {storage}".lower():
+            continue
+        if len(memory) > 120 or len(storage) > 160:
+            continue
+        if not memory and not storage:
+            continue
+        for info in row.get("datacenters") or []:
+            if not isinstance(info, dict):
+                continue
+            dc, status = info.get("datacenter"), info.get("availability")
+            if isinstance(dc, str) and DC_RE.fullmatch(dc) and (status == "comingSoon" or E.stock_available(status)):
+                candidates.setdefault((code, memory, storage), set()).add(dc)
+    return [{"planCode": code, "memory": memory, "storage": storage, "ram": E.short_ram(memory),
+             "disk": E.short_disk(storage), "dcs": sorted(dcs)} for (code, memory, storage), dcs in sorted(candidates.items())][:100]
+
+
+@app.get("/api/prelisting")
+async def prelisting(endpoint: str, subsidiary: str, q: str = "", user: User = Depends(require_user)):
+    if endpoint not in E.ENDPOINTS or not re.fullmatch(r"[A-Z]{2,6}", subsidiary) or len(q) > 120:
+        raise HTTPException(400)
+    if not limiter.check(f"prelisting:{user.id}:{endpoint}", 5, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    try:
+        raw, *catalogs = await asyncio.gather(public_inventory(endpoint),
+            *(asyncio.to_thread(get_catalog, endpoint, subsidiary, family) for family in E.CATALOG_TYPES))
+    except Exception:
+        raise HTTPException(502, T("暂时无法核对待上架型号。")) from None
+    if any(not catalog.get("plans") for catalog in catalogs):
+        raise HTTPException(502, T("暂时无法核对待上架型号。"))
+    listed = {code for catalog in catalogs for code in catalog["plans"]}
+    return {"rows": _prelisting_candidates(raw, listed, q.strip().lower())}
 
 
 # ---------------------------------------------------------------- live stock (public availability, shared cache)

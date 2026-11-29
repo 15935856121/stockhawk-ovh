@@ -155,5 +155,17 @@ async def restock_check():
 
 
 asyncio.run(restock_check())
+
+from app.main import _prelisting_candidates  # noqa: E402
+
+future = {**AVAIL[0], "planCode": "fixture-upcoming", "datacenters": [
+    {"datacenter": "gra", "availability": "comingSoon"},
+    {"datacenter": "fra", "availability": "unknown"},
+]}
+discovered = _prelisting_candidates([future, AVAIL[1]], {KSLE3["planCode"]}, "fixture")
+check("prelisting: public discovery preserves the reported config and eligible DC outside the catalog",
+      len(discovered) == 1 and discovered[0]["planCode"] == "fixture-upcoming"
+      and discovered[0]["memory"] == future["memory"] and discovered[0]["storage"] == future["storage"]
+      and discovered[0]["dcs"] == ["gra"], discovered)
 print("\nALL PASS" if not FAILS else f"\n{len(FAILS)} FAILED: {FAILS}")
 sys.exit(1 if FAILS else 0)

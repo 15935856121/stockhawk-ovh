@@ -138,6 +138,21 @@ class PollHub:
 
 
 hub = PollHub()
+_inventory_cache: dict[str, tuple[float, list[dict]]] = {}
+
+
+async def public_inventory(endpoint: str) -> list[dict]:
+    cached = _inventory_cache.get(endpoint)
+    if cached and time.monotonic() - cached[0] < 90:
+        return cached[1]
+    path = f"{E.ENDPOINTS[endpoint]}/dedicated/server/datacenter/availabilities"
+    response = await hub.client(endpoint).get(path)
+    response.raise_for_status()
+    rows = response.json()
+    if not isinstance(rows, list):
+        raise ValueError("Invalid OVH inventory response")
+    _inventory_cache[endpoint] = (time.monotonic(), rows)
+    return rows
 
 
 async def fetch_once(endpoint: str, plan: str) -> list[dict]:

@@ -23,7 +23,14 @@
       <label for="listing-plan">planCode</label><input id="listing-plan" maxlength="80" autocomplete="off">
       <label for="listing-type">{{ _("目录") }}</label><select id="listing-type">{% for code, title in CATALOG_TYPES.items() %}<option value="{{ code }}">{{ title }}</option>{% endfor %}</select>
       <button id="listing-add" type="button">{{ _("等待上架") }}</button>
+      <button id="listing-discover" type="button">{{ _("从库存接口发现") }}</button>
     </div>
+    <div class="row ovh-tools" style="margin-top:8px">
+      <label for="listing-options">{{ _("待上架配置") }}</label>
+      <select id="listing-options" disabled></select>
+      <button id="listing-picked" type="button" disabled>{{ _("加入所选配置") }}</button>
+    </div>
+    <p id="listing-status" role="status" class="muted small"></p>
   </details>
   <div class="optgrid">
     <label class="optcard"><input type="checkbox" class="vh" role="switch" name="any_config" {% if t.any_config %}checked{% endif %}><div class="tx"><b>{{ ic("appstore") }} {{ _("允许非基础配置") }}</b><span>{{ _("内存/硬盘为「任意」时，也会买加价的可选配置；关闭时只买官网基础配置") }}</span></div><span class="tr"></span></label>
@@ -81,7 +88,7 @@
 </form>
 {% endblock %}
 {% block scripts %}
-<script nonce="{{ csp_nonce }}" src="/static/stocktable.js?v=3"></script>
+<script nonce="{{ csp_nonce }}" src="/static/stocktable.js?v=5"></script>
 <script nonce="{{ csp_nonce }}">
 const DCL = {{ DC_LABEL|tojson }};
 const INIT = {plans: {{ plans|tojson }}, extras: {{ (t.extra_addons or "")|tojson }}.split(',').filter(Boolean)};
@@ -107,6 +114,51 @@ $('listing-add').addEventListener('click', () => {
 });
 $('listing-plan').addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); $('listing-add').click(); }
+});
+let prelisting = [];
+let prelistingContext = "";
+const listingContext = () => [$('endpoint').value, $('subsidiary').value].join("/");
+function clearPrelisting() {
+  prelisting = [];
+  $('listing-options').replaceChildren();
+  $('listing-options').disabled = true;
+  $('listing-picked').disabled = true;
+  $('listing-status').textContent = "";
+}
+for (const name of ["endpoint", "subsidiary"]) $(name).addEventListener("change", clearPrelisting);
+$('listing-discover').addEventListener('click', async () => {
+  clearPrelisting();
+  const context = listingContext();
+  const button = $('listing-discover');
+  button.disabled = true;
+  $('listing-status').textContent = T('正在核对库存接口与目录…');
+  try {
+    const params = new URLSearchParams({endpoint:$('endpoint').value, subsidiary:$('subsidiary').value, q:$('listing-plan').value.trim()});
+    const response = await fetch('/api/prelisting?' + params);
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (context !== listingContext()) return;
+    prelisting = data.rows;
+    prelistingContext = context;
+    const select = $('listing-options');
+    for (const [i, row] of prelisting.entries()) {
+      const label = [row.planCode, row.ram, row.disk, row.dcs.map(dc => DCL[dc] || dc).join(", ")].filter(Boolean).join(" · ");
+      select.add(new Option(label, String(i)));
+    }
+    select.disabled = !prelisting.length;
+    $('listing-picked').disabled = !prelisting.length;
+    $('listing-status').textContent = prelisting.length ? T('找到 {0} 个待上架配置', prelisting.length) : T('没有找到待上架配置。');
+  } catch (_) {
+    if (context === listingContext()) $('listing-status').textContent = T('暂时无法核对待上架型号。');
+  } finally {
+    button.disabled = false;
+  }
+});
+$('listing-picked').addEventListener('click', () => {
+  const selected = prelisting[Number($('listing-options').value)];
+  if (!selected || prelistingContext !== listingContext()) return;
+  if (!SEL.addWhole({...selected, type:$('listing-type').value, label:selected.planCode, waitForListing:true}))
+    $('listing-status').textContent = T('此配置已加入，或已达到任务型号上限。');
 });
 async function renderExtras(){
   const ex = $('extras'), items = SEL.items;

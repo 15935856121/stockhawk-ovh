@@ -29,9 +29,14 @@ class TaskSelection {
     this.onChange(); return true;
   }
   addWhole(p) {
-    if (this.items.length >= this.max || this.items.some(s => s.planCode === p.planCode && !s.memory && !s.storage && !s.dcs.length)) return false;
+    this.lastMerged = -1;
+    const memory = p.waitForListing ? (p.memory || "") : "";
+    const storage = p.waitForListing ? (p.storage || "") : "";
+    const dcs = p.waitForListing ? [...(p.dcs || [])] : [];
+    if (this.items.length >= this.max || this.items.some(s => s.planCode === p.planCode && s.memory === memory
+        && s.storage === storage && s.dcs.length === dcs.length && dcs.every(dc => s.dcs.includes(dc)))) return false;
     this.items.push({planCode: p.planCode, type: p.type, label: p.label || p.name, name: p.name || p.label,
-      memory: "", storage: "", bandwidth: "", dcs: [], memL: "", stoL: "", waitForListing: p.waitForListing === true});
+      memory, storage, bandwidth: "", dcs, memL: p.ram || "", stoL: p.disk || "", waitForListing: p.waitForListing === true});
     this.onChange(); return true;
   }
   move(i, d) { const j = i + d; if (j < 0 || j >= this.items.length) return; [this.items[i], this.items[j]] = [this.items[j], this.items[i]]; this.onChange(); }
