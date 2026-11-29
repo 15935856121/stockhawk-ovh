@@ -223,9 +223,20 @@ def days_until(date_str: str | None) -> int | None:
 
 
 # ---------------------------------------------------------------- orders
+def effective_order_status(status, expiration, now=None):
+    if status != "notPaid":
+        return status
+    deadline = _parse_iso_dt(expiration)
+    if deadline is None:
+        return status
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=dt.timezone.utc)
+    return "expired" if deadline <= (now or dt.datetime.now(dt.timezone.utc)) else status
+
+
 def fetch_order(c, oid) -> dict:
     o = _soft(c, f"/me/order/{oid}", {}) or {}
-    st = _soft(c, f"/me/order/{oid}/status")
+    st = effective_order_status(_soft(c, f"/me/order/{oid}/status"), o.get("expirationDate"))
     items = []
     for did in (_soft(c, f"/me/order/{oid}/details", []) or [])[:DETAIL_LIMIT]:
         d = _soft(c, f"/me/order/{oid}/details/{did}", {}) or {}
@@ -235,7 +246,7 @@ def fetch_order(c, oid) -> dict:
     summary = OS.summarize(items)
     if summary.get("dc"):
         summary["dcLabel"] = E.dc_label(summary["dc"])
-    pay = _soft(c, f"/me/order/{oid}/payment") if st not in ("notPaid", "cancelled") else None
+    pay = _soft(c, f"/me/order/{oid}/payment") if st not in ("notPaid", "cancelled", "expired") else None
     v, text = _price(o.get("priceWithTax"))
     return {"orderId": oid, "date": o.get("date"), "expiration": o.get("expirationDate"),
             "amount": v, "amountText": text, "amountExTax": _price(o.get("priceWithoutTax"))[1],

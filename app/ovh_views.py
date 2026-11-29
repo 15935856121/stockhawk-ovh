@@ -352,6 +352,7 @@ def order_timeline(c, order_id):
     if error:
         return {"error": error}
     meta = A._soft(c, path, {}) or {}
+    status = A.effective_order_status(status, meta.get("expirationDate"))
     steps_raw, follow_error = _read(c, path + "/followUp")
     events = []
     steps_view = []
@@ -383,7 +384,7 @@ def order_timeline(c, order_id):
                     "step": FOLLOW_STEP_CN.get(sname, sname) if sname else "",
                 })
     events.sort(key=lambda row: row["date"], reverse=True)
-    payment = (A._soft(c, path + "/payment", {}) or {}) if status != "notPaid" else {}
+    payment = (A._soft(c, path + "/payment", {}) or {}) if status not in ("notPaid", "expired") else {}
     items = []
     for did in (A._soft(c, path + "/details", []) or [])[:A.DETAIL_LIMIT]:
         d = A._soft(c, f"{path}/details/{did}", {}) or {}

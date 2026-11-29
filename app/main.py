@@ -45,6 +45,7 @@ from . import restock_history as RH
 from . import install_storage as IS
 from . import server_virtual as SV
 from . import telegram_download as TD
+from . import order_watch as OW
 from . import support as SP
 from . import order_payments as OP
 from . import hardware_compare as HW
@@ -703,7 +704,7 @@ def notify_page(request: Request, user: User = Depends(require_user), db: Sessio
             "webhook": _mask_url(dec(ns.webhook_url_enc)) if ns else "",
             "cats": {k: (getattr(ns, f"notify_{k}") if ns else True) for k in CATEGORIES},
             "debounce": (ns.stock_debounce if ns and ns.stock_debounce is not None else 600) // 60,
-            "lang": (ns.lang or "") if ns else ""}
+            "lang": (ns.lang or "") if ns else "", "order_watch": OW.settings(db, user.id)}
     return render(request, "notify.html", user, n=view, CATEGORIES=CATEGORIES, CATEGORY_HELP=CATEGORY_HELP)
 
 
@@ -744,6 +745,8 @@ async def notify_save(request: Request, user: User = Depends(require_user), db: 
         setattr(ns, f"notify_{k}", bool(form.get(f"cat_{k}")))
     ns.stock_debounce = min(1440, max(0, _f(form, "debounce", int, 10))) * 60
     ns.lang = form.get("nlang") if form.get("nlang") in ("en", "zh") else ""
+    if form.get("order_watch_present") == "1":
+        OW.save_settings(db, user.id, bool(form.get("order_watch_enabled")), bool(form.get("order_watch_expired")))
     db.commit()
     audit(request, user.id, "notify_save")
     flash(request, T("通知设置已保存"))

@@ -17,6 +17,7 @@ from .catalog import get_catalog
 from .db import SessionLocal
 from .models import Order, Task, User, utcnow
 from .notify import send as notify_send
+from .order_watch import watch as watch_account_orders
 from . import fx as FX
 from .catalog import cur_symbol
 from .i18n import T, TDict, lang_scope, ljoin
@@ -256,16 +257,23 @@ def _check_order(order_id: int) -> dict:
 class Tracker:
     def __init__(self):
         self.task: asyncio.Task | None = None
+        self.account_task: asyncio.Task | None = None
         self.running: set[int] = set()
 
     def start(self):
-        if not self.task:
+        if not self.task or self.task.done():
             self.task = asyncio.create_task(self._loop(), name="tracker")
+            self.account_task = asyncio.create_task(watch_account_orders(), name="order-watch")
 
     async def stop(self):
-        if self.task:
-            self.task.cancel()
-            self.task = None
+        loop = asyncio.get_running_loop()
+        tasks = [task for task in (self.task, self.account_task) if task and task.get_loop() is loop]
+        if not tasks:
+            return
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self.task = self.account_task = None
 
     async def _loop(self):
         while True:

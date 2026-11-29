@@ -66,6 +66,12 @@
       <option value="zh" {{ 'selected' if n.lang == 'zh' }}>{{ _("中文") }}</option>
     </select> <span class="hint">{{ _("Telegram / Webhook 消息使用的语言") }}</span></label>
   </div>
+  <input type="hidden" name="order_watch_present" value="1">
+  <div class="row" style="margin-top:14px">
+    <label class="check"><input type="checkbox" name="order_watch_enabled" {% if n.order_watch.enabled %}checked{% endif %}>{{ _("OVH 订单状态更新") }}</label>
+    <label class="check"><input type="checkbox" name="order_watch_expired" {% if n.order_watch.expired %}checked{% endif %}>{{ _("包含过期未付款") }}</label>
+  </div>
+  <p class="muted small">{{ _("跟踪账户近 30 天的订单，包括手动下单、审核、交付和取消。首次同步只建立记录。") }}</p>
   <div class="row" style="margin-top:14px"><button class="primary">{{ _("保存设置") }}</button><span class="muted small">{{ _("「测试」按钮会先使用已保存的配置发送，改动后请先保存") }}</span></div>
 </div>
 </form>
