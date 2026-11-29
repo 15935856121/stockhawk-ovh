@@ -5,6 +5,7 @@ Categories (each switchable per user): stock 有货 / order 提交订单 / paid 
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import re
 import threading
@@ -18,7 +19,7 @@ from .netguard import Blocked, post_json
 from .security import dec
 from .i18n import T, TDict, lang_scope, norm, relang
 from . import stockcard
-from .telegram_message import TelegramCard
+from .telegram_message import ShareCard, TelegramCard
 
 log = logging.getLogger("notify")
 
@@ -69,10 +70,16 @@ def _settings(user_id: int) -> dict | None:
                 "gap": ns.stock_debounce if ns.stock_debounce is not None else 600}
 
 
-def tg_call(token: str, method: str, payload: dict) -> tuple[dict | None, str]:
+def tg_call(token: str, method: str, payload: dict, *, attachment: tuple[str, bytes, str] | None = None) -> tuple[dict | None, str]:
     """Telegram Bot API call -> (result, error). Errors never contain the token."""
     try:
-        r = httpx.post(f"https://api.telegram.org/bot{token}/{method}", json=payload, timeout=10)
+        url = f"https://api.telegram.org/bot{token}/{method}"
+        if attachment is None:
+            r = httpx.post(url, json=payload, timeout=10)
+        else:
+            data = {key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list, bool)) else str(value)
+                    for key, value in payload.items()}
+            r = httpx.post(url, data=data, files={"share_png": attachment}, timeout=10)
         try:
             j = r.json()
         except Exception:
@@ -88,11 +95,32 @@ def _rich_rejected(error: str) -> bool:
     return error.startswith(("Telegram HTTP 400 ", "Telegram HTTP 404 "))
 
 
+def _send_rich(token, method, payload, share: ShareCard | None):
+    if share is not None:
+        try:
+            from .telegram_export import render_png
+            png = render_png(share)
+        except Exception as exc:
+            log.warning("Telegram share PNG unavailable: %s", type(exc).__name__)
+        else:
+            content = payload["rich_message"]
+            with_image = {
+                **content, "html": content["html"] + '\n<tg-document src="tg://document?id=share-png"/>',
+                "media": [{"id": "share-png", "media": {"type": "document", "media": "attach://share_png"}}],
+            }
+            result, error = tg_call(token, method, {**payload, "rich_message": with_image},
+                                    attachment=(T("保存脱敏图片.png"), png, "image/png"))
+            if not _rich_rejected(error) and "chat_send_docs_forbidden" not in error.lower():
+                return result, error
+            log.warning("Telegram rejected the share attachment: %s", error)
+    return tg_call(token, method, payload)
+
+
 def _send_telegram(token, chat, card, text, keyboard=(), *, text_buttons=False):
     payload = {"chat_id": chat, "rich_message": card.render_rich()}
     if keyboard:
         payload["reply_markup"] = {"inline_keyboard": keyboard}
-    result, error = tg_call(token, "sendRichMessage", payload)
+    result, error = _send_rich(token, "sendRichMessage", payload, card.share)
     if not _rich_rejected(error):
         return result, error, True
     # Definite rejection is safe to fall back from. A timeout could already have posted the card.
@@ -199,7 +227,8 @@ def mark_sold(ref: str, ts: float | None = None, wait: float = 30.0) -> list[str
         card, _, _ = stockcard.notice(c["info"], sold_at=sold_at)
         err = ""
         if c.get("rich"):
-            _, err = tg_call(c["token"], "editMessageText", {**common, "rich_message": card.render_rich(sold_at=sold_at)})
+            _, err = _send_rich(c["token"], "editMessageText",
+                                {**common, "rich_message": card.render_rich(sold_at=sold_at)}, card.share)
         if not c.get("rich") or _rich_rejected(err):
             _, err = tg_call(c["token"], "editMessageText", {**common, "text": card.render(sold_at=sold_at),
                                                              "parse_mode": "HTML", "disable_web_page_preview": True})
@@ -285,7 +314,8 @@ SAMPLES = TDict({
 })
 
 
-SAMPLE_CARD = {"name": "KS-LE-B", "cpu": "Intel Xeon-E 2274G", "memory_code": "ram-32g-ecc-2666", "storage_code": "softraid-2x4000sa",
+SAMPLE_CARD = {"name": "KS-LE-B", "public_model": "KS-LE-B", "cpu": "Intel Xeon-E 2274G",
+               "memory_code": "ram-32g-ecc-2666", "storage_code": "softraid-2x4000sa", "sample": True,
                "dc": "rbx", "availability": "1H-low", "sym": "€", "price": 25.99, "setup": 0.0, "cny_price": "≈ ¥190.82",
                "order": {"endpoint": "ovh-eu", "subsidiary": "IE", "plan_code": "24sklb01", "catalog_type": "eco", "dc": "rbx",
                          "region": "europe"}}
@@ -302,22 +332,29 @@ def send_test(user_id: int, category: str) -> list[str]:
 
 def sample_telegram_card(category: str) -> TelegramCard:
     model = "RISE-1"
-    fields = ((T("订单号"), "#231890455"), (T("机房"), T("法国 GRA")), (T("首期含税"), "€140.20 (≈ ¥1029.36)"))
+    location = (T("机房"), T("法国 GRA"))
+    fields = ((T("订单号"), "#231890455"), location, (T("首期含税"), "€140.20 (≈ ¥1029.36)"))
     context = T("这是一条测试消息")
     if category == "order":
-        return TelegramCard(T("已下单 · {0}", model), fields + (
-            (T("配置"), "32 GB · 2×512 GB NVMe"),
+        title = T("已下单 · {0}", model)
+        config = (T("配置"), "32 GB · 2×512 GB NVMe")
+        return TelegramCard(title, fields + (
+            config,
             (T("付款状态"), T("待手动付款")), (T("任务进度"), "1/1"),
-        ), context=context)
+        ), context=context, share=ShareCard(title, (location, config), sample=True))
     if category == "paid":
-        return TelegramCard(T("已付款 · {0}", model), fields + (
+        title = T("已付款 · {0}", model)
+        return TelegramCard(title, fields + (
             (T("OVH 状态"), T("交付中")),
-        ), context=context)
+        ), context=context, share=ShareCard(title, (location,), sample=True))
     if category == "delivered":
-        return TelegramCard(T("已交付 · {0}", model), fields + (
-            (T("服务器"), "ns3141592.ip-203-0-113.eu"), ("IP", "203.0.113.18"),
+        title = T("已交付 · {0}", model)
+        spec = (
             (T("OVH 硬件记录"), "Intel Xeon-E 2386G · 64 GB · 2×512 GB NVMe"),
             (T("OVH 登记带宽"), T("上行 {0} · 下行 {1}", "1 Gbps", "1 Gbps")),
             (T("目录配置"), "Intel Xeon-E 2386G · 32 GB · 2×512 GB NVMe"),
-        ), (T("OVH 记录显示升级"), T("内存 32 GB → 64 GB")), context)
+        )
+        return TelegramCard(title, fields + ((T("服务器"), "ns3141592.ip-203-0-113.eu"), ("IP", "203.0.113.18"), *spec),
+                            (T("OVH 记录显示升级"), T("内存 32 GB → 64 GB")),
+                            context, ShareCard(title, (location, *spec), sample=True))
     return TelegramCard(T("任务 #3 已完成"), notes=(T("已达到最大下单数 1，任务结束"),), context=context)

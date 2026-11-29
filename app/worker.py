@@ -30,7 +30,7 @@ from .restock_history import Recorder
 from .security import dec
 from . import ovh_engine as E
 from .i18n import T, ljoin, set_lang, tr
-from .telegram_message import TelegramCard
+from .telegram_message import ShareCard, TelegramCard
 
 log = logging.getLogger("worker")
 FAIL_LIMIT, BACKOFF_S = 3, 45
@@ -170,7 +170,8 @@ class TaskRunner:
         others = [d for d, _a in pick.get("datacenters", []) if d != dc and d in p["dcs"]]
         self.cards = getattr(self, "cards", 0) + 1
         ref = f"{self.task_id}:{p.get('key') or p['planCode']}:{self.cards}:{int(time.time())}"
-        info = {"name": p["label"], "cpu": p.get("cpu") or "", "memory_code": pick.get("memory") or "",
+        public_model = split_invoice(p["obj"].get("invoiceName") or "")[0] or p["planCode"]
+        info = {"name": p["label"], "public_model": public_model, "cpu": p.get("cpu") or "", "memory_code": pick.get("memory") or "",
                 "storage_code": pick.get("storage") or "", "dc": dc,
                 "availability": pick.get("availability") or "", "sym": self.sym, "price": mo, "setup": setup,
                 "cny_price": fx_cny(mo, self.cur) if mo is not None else "", "mode": mode, "task": self.label,
@@ -638,13 +639,17 @@ class TaskRunner:
                                               detail={**{k: v for k, v in res.info.items() if k != "raw"},
                                                       "timingsMs": timings, "couponStatus": coupon_status})
                 cny = T("（{0}）", c) if (c := fx_cny(total, self.cur)) else ""
+                public_model = split_invoice(p["obj"].get("invoiceName") or "")[0] or p["planCode"]
+                location = (T("机房"), E.dc_label(pick["dc"]))
+                config = (T("配置"), ljoin(" · ", [part for part in (
+                    p.get("cpu"), E.short_ram(pick["memory"]), E.short_disk(pick["storage"]),
+                ) if part]))
+                share_fields = (location, config)
                 order_fields = (
                     (T("订单号"), f"#{oid}" if oid else ""),
-                    (T("机房"), E.dc_label(pick["dc"])),
+                    location,
                     (T("首期含税"), E.fmt_price(total, self.sym) + cny if total is not None else ""),
-                    (T("配置"), ljoin(" · ", [part for part in (
-                        p.get("cpu"), E.short_ram(pick["memory"]), E.short_disk(pick["storage"]),
-                    ) if part])),
+                    config,
                 )
                 coupon_note = T("OVH 拒绝优惠码，本单使用原价。") if coupon_status == "rejected" else ""
                 self.L("ORDER_PLACED", T("{0} orderId={1} 首期含税 {2} 结账耗时 {3}ms 链接 {4}", desc, oid, E.fmt_price(total, self.sym), res.info.get('checkout_ms'), url),
@@ -656,7 +661,7 @@ class TaskRunner:
                        card=TelegramCard(T("已下单 · {0}", p["label"]), order_fields + (
                            (T("付款状态"), T("等待自动扣款确认") if t.auto_pay else T("待手动付款")),
                            (T("任务进度"), f"{orders_done}/{t.max_orders}"),
-                       ), (coupon_note,), self.label))
+                       ), (coupon_note,), self.label, ShareCard(T("已下单 · {0}", public_model), share_fields)))
                 if spec.price_cap is not None and (total is None or total > spec.price_cap):
                     self.L("ORDER_OVER_CAP", T("订单 {0} 首期 {1} 对比上限 {2}，请检查", oid, total, spec.price_cap))
                 if t.auto_pay and oid:
@@ -675,14 +680,15 @@ class TaskRunner:
                                text=T("{0}\n首期含税 {1}{2}\n自动扣款成功，等待 OVH 交付（交付后会再通知你）", desc, E.fmt_price(total, self.sym), cny),
                                card=TelegramCard(T("已付款 · {0}", p["label"]), order_fields + (
                                    (T("OVH 状态"), ORDER_STATUS_CN.get(st, st)),
-                               ), context=self.label))
+                               ), context=self.label, share=ShareCard(T("已付款 · {0}", public_model), share_fields)))
                     else:
                         self.L("ORDER_UNPAID", T("订单 {0} 状态 {1}，自动扣款未确认，请立即手动付款: {2}", oid, st, url),
                                title=T("订单 #{0} 自动扣款未成功", oid), link=url,
                                text=T("{0}\nOVH 状态 {1}，请立即到 OVH 手动付款", desc, st),
                                card=TelegramCard(T("付款待确认 · {0}", p["label"]), order_fields + (
                                    (T("OVH 状态"), ORDER_STATUS_CN.get(st, st) if st else T("未知")),
-                               ), (T("请先在 OVH 核对付款状态，再决定是否手动付款。"),), self.label))
+                               ), (T("请先在 OVH 核对付款状态，再决定是否手动付款。"),), self.label,
+                                   ShareCard(T("付款待确认 · {0}", public_model), share_fields)))
                 else:
                     self.L("ORDER_UNPAID", T("只下单不付款：订单 {0} 已提交，请尽快到 OVH 手动付款: {1}", oid, url), notify=False)
                 if orders_done >= t.max_orders:  # max_orders counts across all plans of this task

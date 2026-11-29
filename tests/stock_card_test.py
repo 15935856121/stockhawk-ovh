@@ -1,6 +1,10 @@
 """Telegram restock card, offline with a mocked Bot API: layout (no emoji, HTML-escaped), order buttons, bilingual,
 edit to strikethrough + "Sold out at" when the stock goes, new message on restock, debounce.   python tests/stock_card_test.py"""
 import json, os, re, sys, tempfile, threading, time, types
+from dataclasses import replace
+from io import BytesIO
+from json import loads
+from PIL import Image
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 os.environ.setdefault("SECRET_KEY", "unit-only-" + "k" * 40)
@@ -18,8 +22,9 @@ from app.db import SessionLocal, auto_migrate  # noqa: E402
 from app.models import NotifySetting, User  # noqa: E402
 from app.security import enc  # noqa: E402
 from app import notify, stockcard, worker  # noqa: E402
-from app.i18n import T  # noqa: E402
+from app.i18n import T, lang_scope  # noqa: E402
 from app.telegram_message import TelegramCard  # noqa: E402
+from app.telegram_export import render_png  # noqa: E402
 auto_migrate()
 TOKEN = "123456:" + "A" * 35
 with SessionLocal() as db:
@@ -54,10 +59,10 @@ notify.httpx.post = fake_post
 native_call = notify.tg_call
 
 
-def send_legacy(token, method, payload):
+def send_legacy(token, method, payload, **options):
     if method == "sendRichMessage":
         return None, "Telegram HTTP 404 Not Found"
-    return native_call(token, method, payload)
+    return native_call(token, method, payload, **options)
 
 
 notify.tg_call = send_legacy
@@ -138,8 +143,18 @@ ok("Telegram error reported without the token", errs and TOKEN not in errs[0], e
 notify.httpx.post = fake_post
 
 # The native path sends selectable rich content and keeps the inline actions.
-def fake_rich(url, json=None, timeout=None):
+uploads = []
+
+
+def fake_rich(url, json=None, data=None, files=None, timeout=None):
     method = url.rsplit("/", 1)[1]
+    if data is not None:
+        json = {**data, "rich_message": loads(data["rich_message"])}
+        if "reply_markup" in data:
+            json["reply_markup"] = loads(data["reply_markup"])
+        if "message_id" in data:
+            json["message_id"] = int(data["message_id"])
+        uploads.append(files["share_png"])
     calls.append((method, json))
     return R({"ok": True, "result": {"message_id": next(mid), "rich_message": {"blocks": []}}})
 
@@ -147,20 +162,38 @@ def fake_rich(url, json=None, timeout=None):
 notify.tg_call = native_call
 notify.httpx.post = fake_rich
 calls.clear()
-errs = notify.send_card(2, {**info, "name": "KS-LE-B <beta> & co"}, ref="native:1", force=True)
+errs = notify.send_card(2, {**info, "name": "KS-LE-B <beta> & co", "public_model": "KS-LE-B"}, ref="native:1", force=True)
 method, request = calls[0]
 rich = request["rich_message"]["html"]
 ok("native: one rich message with a selectable two-column table and no photo",
    errs == [] and len(calls) == 1 and method == "sendRichMessage" and rich.startswith("<h2>补货 · KS-LE-B")
    and "<table bordered striped compact>" in rich and "&lt;beta&gt; &amp; co" in rich and "<img" not in rich, rich)
 ok("native: the order buttons are still sent with the card", len(request["reply_markup"]["inline_keyboard"]) == 2)
+ok("native: the downloadable PNG is attached to the same rich message",
+   '<tg-document src="tg://document?id=share-png"/>' in rich
+   and request["rich_message"]["media"][0]["media"]["media"] == "attach://share_png"
+   and len(uploads) == 1 and uploads[0][0] == "保存脱敏图片.png")
+with Image.open(BytesIO(uploads[0][1])) as file:
+    ok("native: export is a clean PNG with no source metadata", file.format == "PNG" and not file.info and file.width == 820)
 retained_id = notify._cards["native:1"]["mid"]
 calls.clear()
 errs = notify.mark_sold("native:1", ts=1795273800.0)
 method, request = calls[0]
 ok("native: a sellout edits the existing rich post and clears its inline buttons",
    errs == [] and len(calls) == 1 and method == "editMessageText" and request["message_id"] == retained_id
-   and "已售罄" in request["rich_message"]["html"] and request["reply_markup"] == {"inline_keyboard": []})
+   and "已售罄" in request["rich_message"]["html"] and request["reply_markup"] == {"inline_keyboard": []}
+   and len(uploads) == 2 and uploads[0][1] != uploads[1][1])
+
+with lang_scope("zh"):
+    original = notify.sample_telegram_card("delivered")
+    rewritten = replace(original, title="Private title with auth data", fields=(("IP", "198.51.100.41"),),
+                        context="private@example.test", notes=("payment token=xyz",))
+    ok("native: changing private fields and title never changes the exported bitmap",
+       render_png(original.share) == render_png(rewritten.share))
+    snapshot = repr(original.share)
+    ok("native: export retains regional hardware and excludes order number, IP, hostname and amounts",
+       "64 GB" in snapshot and "GRA" in snapshot and not any(secret in snapshot for secret in
+           ("231890455", "203.0.113.18", "ns3141592", "140.20", "¥1029.36")))
 
 calls.clear()
 notify.send_test(2, "order")
@@ -169,8 +202,25 @@ ok("native: order card provides a separate OVH order button",
    method == "sendRichMessage" and "已下单" in request["rich_message"]["html"]
    and request["reply_markup"]["inline_keyboard"][0][0]["text"] == "查看 OVH 订单")
 
+
+def rejected_attachment(url, json=None, data=None, files=None, timeout=None):
+    if files:
+        calls.append(("attachment", None))
+        return R({"ok": False, "description": "invalid document"}, 400)
+    return fake_rich(url, json=json, timeout=timeout)
+
+
 calls.clear()
-def uncertain_rich(url, json=None, timeout=None):
+notify.httpx.post = rejected_attachment
+errs = notify.send_test(2, "delivered")
+ok("native: a rejected export still sends the same native card without the document",
+   errs == [] and [method for method, _ in calls] == ["attachment", "sendRichMessage"]
+   and "<table bordered striped compact>" in calls[1][1]["rich_message"]["html"]
+   and "<tg-document" not in calls[1][1]["rich_message"]["html"])
+
+
+calls.clear()
+def uncertain_rich(url, json=None, data=None, files=None, timeout=None):
     calls.append(url.rsplit("/", 1)[1])
     raise TimeoutError()
 

@@ -1,6 +1,7 @@
 """i18n unit checks (no server): Telegram/webhook texts follow the notification language, worker texts can be
 re-rendered, CLI is English by default.   python tests/i18n_unit_test.py"""
 import os, re, subprocess, sys, tempfile
+from json import loads
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 os.environ.setdefault("SECRET_KEY", "unit-only-" + "k" * 40)
@@ -45,7 +46,13 @@ class R:
     def json(self): return {"ok": True, "result": {"message_id": 1}}
 
 
-notify.httpx.post = lambda url, json=None, timeout=None: sent.append(json["rich_message"]["html"]) or R()
+def fake_tg(url, json=None, data=None, files=None, timeout=None):
+    message = loads(data["rich_message"]) if data is not None else json["rich_message"]
+    sent.append(message["html"])
+    return R()
+
+
+notify.httpx.post = fake_tg
 
 
 def set_langs(user_lang, notify_lang):

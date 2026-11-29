@@ -8,6 +8,7 @@
     SECRET_KEY=... python tests/selfcheck_flow.py
 """
 import io, json, os, re, sys, time
+from json import loads
 os.environ["DEFAULT_LANG"] = "zh"                 # This scenario asserts Chinese panel and notification text.
 os.environ.setdefault("MIN_POLL_INTERVAL", "3")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,7 +28,13 @@ SENT = []
 class R:
     status_code = 200
     def json(self): return {"ok": True, "result": {"message_id": 1}}
-N.httpx.post = lambda url, json=None, timeout=None: (SENT.append(("tg", json)), R())[1]
+def fake_tg(url, json=None, data=None, files=None, timeout=None):
+    payload = {**data, "rich_message": loads(data["rich_message"])} if data is not None else json
+    SENT.append(("tg", payload))
+    return R()
+
+
+N.httpx.post = fake_tg
 N.post_json = lambda url, payload, **k: (SENT.append(("hook", payload)), R())[1]
 def cats(): return [p["category"] for k, p in SENT if k == "hook"]
 def hooks(cat): return [p for k, p in SENT if k == "hook" and p["category"] == cat]
@@ -137,14 +144,16 @@ with TestClient(app, base_url=B) as c:
             RESULTS[mode] = o.id if o else None
         tg = [x for k, x in SENT if k == "tg"]
         cards = [item["rich_message"]["html"] for item in tg]
+        restock = next((html for html in cards if html.startswith("<h2>补货 · RISE-1</h2>")), "")
         check(f"[{mode}] Telegram sends native rich cards for stock and other events",
-              cards and cards[0].startswith("<h2>补货 · RISE-1</h2>") and "<table bordered striped compact>" in cards[0]
-              and all(html.startswith("<h2>") for html in cards[1:]), cards[:2])
+              "<table bordered striped compact>" in restock and "<tg-document" in restock
+              and all(html.startswith("<h2>") for html in cards), cards[:2])
         if mode != "dry":
             card = next((html for html in cards if html.startswith("<h2>已下单 · ")), "")
             payment = "待手动付款" if mode == "order" else "等待自动扣款确认"
             check(f"[{mode}] order card shows model, amount, payment mode and progress",
-                  "RISE-1" in card and "≈ ¥" in card and payment in card and "1/1" in card, card)
+                  "RISE-1" in card and "≈ ¥" in card and payment in card and "1/1" in card
+                  and "<tg-document" in card, card)
 
     # ---- 4. payment + delivery tracking (order-only mode: user pays later in OVH)
     oid_row = RESULTS.get("order")

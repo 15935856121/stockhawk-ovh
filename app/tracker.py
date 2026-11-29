@@ -20,7 +20,7 @@ from .notify import send as notify_send
 from . import fx as FX
 from .catalog import cur_symbol
 from .i18n import T, TDict, lang_scope, ljoin
-from .telegram_message import TelegramCard
+from .telegram_message import ShareCard, TelegramCard
 
 log = logging.getLogger("tracker")
 TICK = 30                    # s between scans
@@ -157,7 +157,8 @@ def _check_order(order_id: int) -> dict:
         _nm = f"{_pi['name']} [{o.plan_code}]" if _pi["known"] else o.plan_code
         desc = f"{_nm} {E.dc_label(o.dc)}" if o.dc else _nm
         model = _pi["name"] if _pi["known"] else o.plan_code
-        order_fields = ((T("订单号"), f"#{o.order_id}"), (T("机房"), E.dc_label(o.dc) if o.dc else ""))
+        region = (T("机房"), E.dc_label(o.dc) if o.dc else "")
+        order_fields = ((T("订单号"), f"#{o.order_id}"), region)
         amount = ""
         if st in E.PAID and not o.paid_at:
             o.paid_at = now
@@ -171,7 +172,7 @@ def _check_order(order_id: int) -> dict:
                         title=T("订单 #{0} 已付款", o.order_id), link=o.url or None,
                         card=TelegramCard(T("已付款 · {0}", model), order_fields + (
                             (T("首期含税"), amount), (T("OVH 状态"), state),
-                        ), context=label))
+                        ), context=label, share=ShareCard(T("已付款 · {0}", model), (region,)) if _pi["known"] else None))
             res["notified_paid"] = True
         if st in CANCELLED:
             o.track_state, o.status = "cancelled", "cancelled"
@@ -211,18 +212,25 @@ def _check_order(order_id: int) -> dict:
                 lines = [x for x in (label, T("{0} · 订单 #{1}", desc, o.order_id), T("首期含税：{0}", amount) if amount else "") if x]
                 title = T("服务器已交付 {0}", spec['server']) if spec else T("订单 #{0} 已交付", o.order_id)
                 fields = order_fields + ((T("首期含税"), amount),)
+                share_fields = [region]
                 notes = []
                 if spec:
                     lines += [T("OVH 硬件记录：{0}", spec['actual']['text'])]
-                    fields += ((T("服务器"), spec["server"]), ("IP", spec.get("ip") or ""), (T("OVH 硬件记录"), spec["actual"]["text"]))
+                    hardware = (T("OVH 硬件记录"), spec["actual"]["text"])
+                    fields += ((T("服务器"), spec["server"]), ("IP", spec.get("ip") or ""), hardware)
+                    share_fields.append(hardware)
                     bandwidth = spec.get("publicBandwidth") or {}
                     upload, download = bandwidth.get("bandwidthOut"), bandwidth.get("bandwidthIn")
                     if upload or download:
                         lines += [T("OVH 公网限速：上行 {0} · 下行 {1}", upload or T("未知"), download or T("未知"))]
-                        fields += ((T("OVH 登记带宽"), T("上行 {0} · 下行 {1}", upload or T("未知"), download or T("未知"))),)
+                        network = (T("OVH 登记带宽"), T("上行 {0} · 下行 {1}", upload or T("未知"), download or T("未知")))
+                        fields += (network,)
+                        share_fields.append(network)
                     if spec.get("official"):
                         lines += [T("官方配置：{0}", spec['official']['text'])]
-                        fields += ((T("目录配置"), spec["official"]["text"]),)
+                        catalog = (T("目录配置"), spec["official"]["text"])
+                        fields += (catalog,)
+                        share_fields.append(catalog)
                     if spec.get("ip"):
                         lines += [T("IP：{0}", spec['ip'])]
                     if spec["lottery"]:
@@ -232,7 +240,8 @@ def _check_order(order_id: int) -> dict:
                     notes.append(T("当前密钥没有查看服务器的权限，请在「订单记录」按提示重新授权。"))
                     lines += notes
                 notify_send(o.user_id, "DELIVERED", ljoin("\n", lines), title=title, data={"orderId": o.order_id, "spec": spec},
-                            card=TelegramCard(T("已交付 · {0}", model), fields, tuple(notes), label))
+                            card=TelegramCard(T("已交付 · {0}", model), fields, tuple(notes), label,
+                                              ShareCard(T("已交付 · {0}", model), tuple(share_fields)) if _pi["known"] else None))
                 res["notified_delivered"] = True
             res["delivered"] = True
         elif st != "delivered" and age > TIMEOUT:

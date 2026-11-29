@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 from .i18n import T, TDict, ljoin
-from .telegram_message import TelegramCard
+from .telegram_message import ShareCard, TelegramCard
 
 AV_TEXT = TDict({"1H-high": "1小时内有货 - 库存充足", "1H-low": "1小时内有货 - 低库存", "24H": "24小时内交付",
                  "72H": "72小时内交付", "240H": "约10天交付", "480H": "约20天交付", "comingSoon": "即将上架",
@@ -64,6 +64,10 @@ def _money(sym: str, v) -> str:
     return "–" if v is None else f"{sym}{v:,.2f}"
 
 
+def _headline(name, sold_at):
+    return T("已售罄 · {0}", name) if sold_at else T("补货 · {0}", name)
+
+
 def notice(info: dict, sold_at: str | None = None) -> tuple[TelegramCard, str, list[list[dict]]]:
     """info: name, cpu, memory, storage, dc, city, availability, sym, price, setup, cny_price, mode, task, detected,
     links=[(label,url)]. -> (Telegram card, plain text, inline keyboard)"""
@@ -98,18 +102,25 @@ def notice(info: dict, sold_at: str | None = None) -> tuple[TelegramCard, str, l
         ljoin(" · ", [part for part in (info.get("task"), info.get("mode")) if part]),
         T("检测时间：{0}", info["detected"]) if info.get("detected") else "",
     ) if part])
+    location = " · ".join(part for part in (dc.upper(), info.get("city")) if part)
+    availability = AV_TEXT.get(av, av)
+    hardware = (("CPU", info.get("cpu") or "–"), (T("内存"), info.get("memory") or "–"),
+                (T("存储"), info.get("storage") or "–"))
     fields = (
-        (T("机房"), " · ".join(part for part in (dc.upper(), info.get("city")) if part)),
-        (T("库存"), AV_TEXT.get(av, av)),
+        (T("机房"), location),
+        (T("库存"), availability),
         (T("价格"), monthly),
         (T("安装费"), setup),
-        ("CPU", info.get("cpu") or "–"),
-        (T("内存"), info.get("memory") or "–"),
-        (T("存储"), info.get("storage") or "–"),
+        *hardware,
         (T("其他有货机房"), info.get("others") or ""),
     )
-    card = TelegramCard(T("已售罄 · {0}", name) if sold_at else T("补货 · {0}", name), fields,
-                        (info["cart"],) if info.get("cart") else (), context)
+    share = None
+    if public_model := info.get("public_model"):
+        share = ShareCard(_headline(public_model, sold_at), (
+            (T("机房"), location), (T("库存"), T("售罄") if sold_at else availability),
+            (T("价格"), monthly), (T("安装费"), setup), *hardware,
+        ), sample=bool(info.get("sample")))
+    card = TelegramCard(_headline(name, sold_at), fields, (info["cart"],) if info.get("cart") else (), context, share)
     if sold_at:
         plain = "\n".join([title, *body_plain, "", T("已被抢完：{0}", sold_at)])
         kb: list[list[dict]] = []
