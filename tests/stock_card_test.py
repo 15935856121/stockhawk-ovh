@@ -1,6 +1,8 @@
 """Telegram restock card, offline with a mocked Bot API: layout (no emoji, HTML-escaped), order buttons, bilingual,
 edit to strikethrough + "Sold out at" when the stock goes, new message on restock, debounce.   python tests/stock_card_test.py"""
 import json, os, re, sys, tempfile, threading, time, types
+from io import BytesIO
+from PIL import Image
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 os.environ.setdefault("SECRET_KEY", "unit-only-" + "k" * 40)
@@ -51,6 +53,8 @@ def fake_post(url, json=None, timeout=None):
 
 
 notify.httpx.post = fake_post
+render_photo = notify._photo
+notify._photo = lambda *args: None
 EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
 info = {"name": "KS-LE-B <beta> & co", "cpu": "Intel Xeon-E 2274G", "memory_code": "ram-32g-ecc-2666", "storage_code": "softraid-2x4000sa",
         "dc": "rbx", "availability": "1H-low", "sym": "€", "price": 25.99, "setup": 0.0, "cny_price": "≈ ¥190.82", "mode": T("仅提醒"),
@@ -126,6 +130,62 @@ notify.httpx.post = lambda url, json=None, timeout=None: R({"ok": False, "descri
 errs = notify.send_card(1, info, ref="t:9", dedupe_key="d9")
 ok("Telegram error reported without the token", errs and TOKEN not in errs[0], errs)
 notify.httpx.post = fake_post
+
+# A native card uses the production renderer and Bot API multipart upload.
+def fake_media(url, json=None, data=None, files=None, timeout=None):
+    method = url.rsplit("/", 1)[1]
+    calls.append((method, data if data is not None else json, files))
+    return R({"ok": True, "result": {"message_id": next(mid)}})
+
+
+notify._photo = render_photo
+notify.httpx.post = fake_media
+calls.clear()
+errs = notify.send_card(2, {**info, "name": "KS-LE-B"}, ref="photo:1", force=True)
+method, data, files = calls[0]
+with Image.open(BytesIO(files["photo"][1])) as img:
+    ok("photo: stock card is a native PNG within Telegram's bounds", errs == [] and method == "sendPhoto"
+       and files["photo"][2] == "image/png" and img.format == "PNG" and img.width + img.height <= 10000, img.size)
+ok("photo: caption and order buttons remain visible", data["caption"] == "补货 · KS-LE-B"
+   and len(json.loads(data["reply_markup"])["inline_keyboard"]) == 2)
+same_message = notify._cards["photo:1"]["mid"]
+calls.clear()
+errs = notify.mark_sold("photo:1", ts=1795273800.0)
+method, data, files = calls[0]
+ok("photo: sold-out edit replaces the image on the same message and removes its buttons",
+   errs == [] and method == "editMessageMedia" and data["message_id"] == str(same_message)
+   and json.loads(data["media"])["media"] == "attach://photo" and "已售罄" in json.loads(data["media"])["caption"]
+   and json.loads(data["reply_markup"]) == {"inline_keyboard": []} and files["photo"][1].startswith(b"\x89PNG"))
+
+calls.clear()
+notify.send_test(2, "order")
+method, data, files = calls[0]
+ok("photo: order sends one image with a working inline order button",
+   method == "sendPhoto" and "已下单" in data["caption"]
+   and json.loads(data["reply_markup"])["inline_keyboard"][0][0]["text"] == "查看 OVH 订单")
+
+calls.clear()
+def bad_photo(url, json=None, data=None, files=None, timeout=None):
+    if files:
+        calls.append(("sendPhoto", data, files))
+        return R({"ok": False, "description": "PHOTO_INVALID_DIMENSIONS"}, 400)
+    return fake_media(url, json=json, timeout=timeout)
+
+
+notify.httpx.post = bad_photo
+errs = notify.send_test(2, "delivered")
+ok("photo: an explicit rejection falls back to one text delivery",
+   errs == [] and [call[0] for call in calls] == ["sendPhoto", "sendMessage"])
+
+calls.clear()
+def unknown_photo(url, json=None, data=None, files=None, timeout=None):
+    calls.append(url.rsplit("/", 1)[1])
+    raise TimeoutError()
+
+
+notify.httpx.post = unknown_photo
+errs = notify.send_test(2, "delivered")
+ok("photo: an uncertain send is never replayed as a second message", errs and calls == ["sendPhoto"])
 
 # ---- worker: card sent on match, edited when the plan's stock goes, new card on restock
 sent, sold = [], []
