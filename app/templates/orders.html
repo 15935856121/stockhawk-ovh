@@ -40,7 +40,7 @@
 </div>
 {% endif %}
 
-<div class="card">
+<div class="card" data-order-history>
   <div class="row between">
     <h2>{{ ic("history") }} {{ _("本站记录") }}</h2>
     {% if orders %}<span class="muted small">{{ _("共 {0} 条记录", orders|length) }}</span>{% endif %}
@@ -48,23 +48,36 @@
   <p class="sub">{{ _("「订单」= 真实结账生成的 OVH 订单；「预览」= DRY-RUN 建购物车读取首期价格（未付款、已删除）；「待确认」= 结账请求异常，需到 OVH 控制台核对。订单号与账号订单一致时会显示其在 OVH 的当前状态。") }}</p>
   {% if orders %}
   <div class="filterbar">
-    <div class="pillbar" data-pill-bar="local-orders-tbody">
-      <button type="button" class="pill on" data-pill-target="local-orders-tbody" data-pill-value="all">{{ _("全部") }} <em>{{ orders|length }}</em></button>
-      <button type="button" class="pill" data-pill-target="local-orders-tbody" data-pill-value="order">{{ _("真实订单") }}</button>
-      <button type="button" class="pill" data-pill-target="local-orders-tbody" data-pill-value="preview">{{ _("预览") }}</button>
-      <button type="button" class="pill" data-pill-target="local-orders-tbody" data-pill-value="lottery">{{ _("OVH 升级记录") }}</button>
+    <div class="pillbar">
+      <button type="button" class="pill on" data-history-kind="all" aria-pressed="true">{{ _("全部") }} <em>{{ orders|length }}</em></button>
+      <button type="button" class="pill" data-history-kind="order" aria-pressed="false">{{ _("真实订单") }}</button>
+      <button type="button" class="pill" data-history-kind="preview" aria-pressed="false">{{ _("预览") }}</button>
+      <button type="button" class="pill" data-history-kind="lottery" aria-pressed="false">{{ _("OVH 升级记录") }}</button>
     </div>
-    <input type="search" data-search-target="local-orders-tbody" autocomplete="off" placeholder="{{ _('搜索本站订单或预览型号…') }}">
+    <input type="search" data-history-search autocomplete="off" aria-label="{{ _('搜索本站订单或预览型号…') }}" placeholder="{{ _('搜索本站订单或预览型号…') }}">
+    <label class="row">{{ _("排序") }}
+      <select data-history-sort>
+        {% for key, label in [('time', _('下单时间')), ('model', _('型号')), ('dc', _('机房')), ('price', _('首期含税')), ('state', _('状态')), ('deadline', _('付款剩余'))] %}
+        <option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="button" class="btn sm" data-history-direction aria-pressed="false">{{ _("降序") }}</button>
   </div>
+  <details>
+    <summary>{{ _("筛选状态、机房和型号") }}</summary>
+    <div data-history-filters></div>
+  </details>
   {% endif %}
   {% set orders_tbody_id = 'local-orders-tbody' %}
   {% include "_orders_table.html" %}
 </div>
 {% endblock %}
 
-{% block scripts %}{% if account_eps %}
+{% block scripts %}
+<script nonce="{{ csp_nonce }}" src="/static/order-history.js?v=1" defer></script>
+{% if account_eps %}
 <script nonce="{{ csp_nonce }}">
 window.ACCT = {appOrders: {{ app_orders|tojson }}, guide: {{ guide|tojson }}, tz: {{ TZNAME|tojson }}, want: ["orders"]};
 </script>
-<script nonce="{{ csp_nonce }}" src="/static/account.js?v=13"></script>
+<script nonce="{{ csp_nonce }}" src="/static/account.js?v=15" defer></script>
 {% endif %}{% endblock %}

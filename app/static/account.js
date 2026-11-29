@@ -18,7 +18,7 @@
   const SVC_CN = {ok: T('正常'), expired: T('已过期'), inCreation: T('开通中'), unPaid: T('未付款'), pendingDebt: T('欠费待付'),
                   autorenewInProgress: T('自动续费中'), suspended: T('已暂停'), terminated: T('已终止'), toRenew: T('待续费')};
   const BWT_CN = {included: T('套餐内含'), standard: T('标准'), improved: T('增强'), premium: T('高级'), platinum: T('白金'), ultimate: T('至尊')};
-  const ost = o => ORDER_CN[o.status] || o.statusCn || o.status || "";
+  const ost = o => o.status === "expired" ? T('已过期未付款') : (ORDER_CN[o.status] || o.statusCn || o.status || "");
   const $ = (s, el = document) => el.querySelector(s);
   const fmtTime = s => { if (!s) return "-"; const d = new Date(s); if (isNaN(d)) return esc(s);
     return fmtLocal(s, d.getFullYear() !== new Date().getFullYear()).slice(0, -3); };
@@ -119,6 +119,8 @@
   }
 
   function orderRow(ep, o) {
+    if (o.status === "notPaid" && !o.paid && Date.parse(o.expiration || "") <= Date.now())
+      o = {...o, status:"expired", statusCn:T('已过期未付款')};
     const task = appOrders[String(o.orderId)];
     const orderHref = `/ovh/${encodeURIComponent(ep)}/orders/${encodeURIComponent(o.orderId)}`;
     const items = summaryCell(o);
@@ -141,6 +143,7 @@
     const ep = entry.endpoint, sec = document.querySelector(`.acct[data-ep="${ep}"]`);
     if (!sec || !entry.data) return;
     const d = entry.data, denied = d.denied || [];
+    if (d.orders) document.dispatchEvent(new CustomEvent("stockhawk:orders", {detail:{endpoint:ep, rows:d.orders.rows}}));
     $(".acct-notice", sec).innerHTML = notice(ep, d);
     const srvEl = $('[data-slot="servers"]', sec), ordEl = $('[data-slot="orders"]', sec);
     if (!srvEl) { /* page without the servers card */ }
