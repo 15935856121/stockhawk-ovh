@@ -1,0 +1,76 @@
+{% extends "base.html" %}{% from "_macros.html" import ic, ovh_problem with context %}
+{% from "_server_switcher.html" import server_switcher with context %}
+{% block title %}{{ _("高级分区与 RAID") }} · {{ service_name }}{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <div><h1>{{ _("高级分区与 RAID") }}</h1><p class="mono wrap"><span data-private>{{ service_name }}</span></p></div>
+  <div class="row">
+    <a class="btn" href="{{ request.url_for('server_inspection', endpoint=endpoint, name=service_name) }}">{{ _("查看安装进度") }}</a>
+    <a class="btn" href="{{ request.url_for('server_detail', endpoint=endpoint, name=service_name) }}">{{ _("返回服务器详情") }}</a>
+  </div>
+</div>
+{{ server_switcher(endpoint, service_name, '/installation') }}
+<section class="card">
+  <h2>{{ _("Debian 安装模板") }}</h2>
+  {% if systems %}
+  <form method="get" action="{{ request.url_for('server_installation', endpoint=endpoint, name=service_name) }}" class="row ovh-tools">
+    <label for="storage-system">{{ _("Debian 版本") }}</label>
+    <select id="storage-system" name="system">{% for template in systems %}<option value="{{ template }}"{% if template == system %} selected{% endif %}>{{ template }}</option>{% endfor %}</select>
+    <button class="btn">{{ _("查看模板选项") }}</button>
+  </form>
+  {% else %}<p class="muted">{{ _("OVH 当前没有返回可用镜像。") }}</p>{% endif %}
+  {% if template_error %}<p>{{ ovh_problem(template_error) }}</p>{% endif %}
+  {% if template.filesystems %}<p class="small">{{ _("可用文件系统") }} · {{ template.filesystems|join(', ') }}</p>{% endif %}
+  {% if template.noPartitioning %}<p class="muted small">{{ _("此模板使用 OVH 预设分区方案。") }}</p>{% endif %}
+</section>
+{% if systems and layout %}
+<section class="card">
+  <h2>{{ _("磁盘组与数据保留") }}</h2>
+  <div class="warn small">{{ ic("warning") }} <span>{{ _("重装会清空安装磁盘组。OVH 默认也会清空其余磁盘组，请先备份数据。") }}</span></div>
+  <form method="post" action="{{ request.url_for('server_action', endpoint=endpoint, name=service_name) }}" class="service-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="install">
+    <input type="hidden" name="advanced_install" value="yes">
+    <input type="hidden" name="system" value="{{ system }}">
+    <input type="hidden" name="disk_revision" value="{{ layout.revision }}">
+    <label for="advanced-group">{{ _("安装磁盘组") }}</label>
+    <select id="advanced-group" name="install_group" required>
+      {% if layout.default is none %}<option value="" disabled selected>{{ _("选择安装磁盘组") }}</option>{% endif %}
+      {% for id, summary in layout.groups.items() %}
+      <option value="{{ id }}"{% if id == layout.default %} selected{% endif %}>{{ _("磁盘组 {0}", id) }} · {{ summary }}{% if id in raid_groups %} · {{ _("支持硬件 RAID") }}{% endif %}</option>
+      {% endfor %}
+    </select>
+    {% if layout.groups|length > 1 %}
+    <label class="check" style="margin-top:10px"><input type="checkbox" name="keep_other_groups" value="yes" checked>{{ _("保留其余磁盘组上的数据") }}</label>
+    {% endif %}
+    {% if schemes %}
+    <label for="partition-scheme">{{ _("预设分区方案") }}</label>
+    <select id="partition-scheme" name="partition_scheme">
+      <option value="">{{ _("交给 OVH 选择") }}</option>
+      {% for scheme in schemes %}<option value="{{ scheme }}">{{ scheme }}</option>{% endfor %}
+    </select>
+    {% elif scheme_error %}<p>{{ ovh_problem(scheme_error) }}</p>{% endif %}
+    <label for="advanced-layout">{{ _("分区与 RAID JSON（可选）") }}</label>
+    <textarea id="advanced-layout" name="storage_json" class="mono" rows="9" maxlength="24000" spellcheck="false" aria-describedby="layout-format"></textarea>
+    <p id="layout-format" class="muted small">{{ _("可填写 partitioning 和 hardwareRaid。分区大小使用 MiB，0 表示剩余空间。") }}
+      <a href="https://docs.ovhcloud.com/en/guides/bare-metal-cloud/dedicated-servers/partitioning-ovh" target="_blank" rel="noopener noreferrer">{{ _("OVH 分区文档") }}</a>
+    </p>
+    <div class="row">
+    {% if not template.noPartitioning and 'ext4' in (template.filesystems or []) %}
+      <button class="btn sm" type="button" data-fill-target="advanced-layout" data-fill-value='{"partitioning":{"layout":[{"fileSystem":"ext4","mountPoint":"/boot","size":1024,"raidLevel":0},{"fileSystem":"ext4","mountPoint":"/","size":0}]}}'>{{ _("填入 ext4 分区示例") }}</button>
+    {% endif %}
+    {% if raid_groups %}
+      <button class="btn sm" type="button" data-fill-target="advanced-layout" data-fill-value='{"hardwareRaid":[{"raidLevel":1,"disks":2}]}'>{{ _("填入硬件 RAID 1 示例") }}</button>
+    {% endif %}
+    </div>
+    <label for="advanced-key">{{ _("root / 默认用户登录 SSH 公钥") }}</label>
+    <textarea id="advanced-key" name="install_key" class="mono" rows="2" maxlength="4096" spellcheck="false" required></textarea>
+    <label for="advanced-confirm">{{ _("输入服务器名确认") }} <code class="wrap" data-private>{{ service_name }}</code></label>
+    <input id="advanced-confirm" name="confirm_name" maxlength="253" autocomplete="off" spellcheck="false" data-private required>
+    <button class="danger">{{ _("确认清空数据并提交重装") }}</button>
+  </form>
+</section>
+{% elif systems %}
+<section class="card"><p class="muted">{{ _("OVH 没有返回可用的磁盘组编号。") }}</p></section>
+{% endif %}
+{% endblock %}

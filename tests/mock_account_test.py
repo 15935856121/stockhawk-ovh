@@ -22,6 +22,7 @@ from app import account as A  # noqa: E402
 from app import service_details as SD  # noqa: E402
 from app import server_backup as SB  # noqa: E402
 from app import server_ip as SIP  # noqa: E402
+from app import install_storage as IS  # noqa: E402
 from app import ovh_engine as E  # noqa: E402
 from app import ovh_views as V  # noqa: E402
 from tests.fake_account import FakeAccountOVH as F  # noqa: E402
@@ -289,6 +290,10 @@ def test_view_routes():
         page = client.get(server + "/inspection")
         check(page.status_code == 200 and "Datacenter maintenance fixture" in page.text and "2 min 5 sec" in page.text,
               "web: maintenance shows ongoing work and elapsed installation time")
+        storage_page = client.get(server + "/installation")
+        check(storage_page.status_code == 200 and all(marker in storage_page.text for marker in
+              ("Advanced partitioning and RAID", "ext4, xfs, swap, zfs", "Hardware RAID supported", "default")),
+              "web: advanced install renders the selected template and server-reported disk groups")
         support = client.get("/ovh/ovh-eu/support", params={"server": server.split("/")[-1]})
         check(support.status_code == 200 and 'value="dedicated" selected' in support.text
               and 'name="service_name" maxlength="253" value="ns3141592.ip-203-0-113.eu"' in support.text
@@ -434,6 +439,25 @@ check(service_fake.writes[-1][1]["storage"] == [{"diskGroupId": 2, "partitioning
       "reinstall targets the selected disk group and preserves every other group")
 A.request_debian_install(service_fake, dedicated_name, "debian12_64", public_key)
 check("storage" not in service_fake.writes[-1][1], "reinstall preserves the API default without a disk selection")
+custom = {"partitioning": {"disks": 1, "layout": [{"fileSystem": "ext4", "mountPoint": "/", "size": 0, "raidLevel": 0}]},
+          "hardwareRaid": [{"raidLevel": 1, "disks": 2}]}
+A.request_debian_install(service_fake, dedicated_name, "debian12_64", public_key,
+                         disk_group=2, disk_revision=layout["revision"], keep_other_groups=True, storage_json=json.dumps(custom))
+target, kept = service_fake.writes[-1][1]["storage"]
+check(target["diskGroupId"] == 2 and target["partitioning"] == custom["partitioning"]
+      and target["hardwareRaid"][0]["raidLevel"] == 1 and kept == {"diskGroupId": 1, "erase": False},
+      "advanced storage sends the chosen arrays and partition layout while retaining other disk groups")
+for group, config in ((1, custom), (2, {"erase": True}), (2, {"partitioning": {"layout": [
+    {"fileSystem": "ntfs", "mountPoint": "/", "size": 0, "raidLevel": 1},
+]}})):
+    writes = len(service_fake.writes)
+    try:
+        A.request_debian_install(service_fake, dedicated_name, "debian12_64", public_key, disk_group=group,
+                                 disk_revision=layout["revision"], storage_json=json.dumps(config))
+    except IS.InvalidStorage:
+        check(len(service_fake.writes) == writes, "advanced install rejects incompatible hardware, templates and erase overrides")
+    else:
+        check(False, "advanced install rejects incompatible hardware, templates and erase overrides")
 
 root = f"/dedicated/server/{dedicated_name}"
 check(A.switch_boot_and_reboot(service_fake, dedicated_name, 1, 2, public_key) == 802

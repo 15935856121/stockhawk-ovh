@@ -222,6 +222,7 @@
       </div>
       <div class="row" style="margin-top:14px">
         <button class="danger">{{ ic("delete") }} {{ _("确认清空数据并提交重装") }}</button>
+        <a class="btn" href="{{ request.url_for('server_installation', endpoint=endpoint, name=server.name) }}">{{ _("高级分区与 RAID") }}</a>
         <a class="btn" href="{{ request.url_for('server_inspection', endpoint=endpoint, name=server.name) }}">{{ _("查看安装进度") }}</a>
         <span class="muted small">{{ _("需要 OVH 令牌具备 POST /dedicated/server/*/reinstall 权限") }}</span>
       </div>

@@ -42,6 +42,7 @@ from . import service_details as SD
 from . import server_backup as SB
 from . import server_ip as SIP
 from . import restock_history as RH
+from . import install_storage as IS
 from . import support as SP
 from . import order_payments as OP
 from . import hardware_compare as HW
@@ -1637,6 +1638,8 @@ async def _read_service_view(fn, client, *args):
         raise HTTPException(404) from None
     except A.Denied:
         raise HTTPException(403, T("OVH 密钥缺少服务器读取权限")) from None
+    except A.InvalidInstallTemplate:
+        raise HTTPException(400, T("请选择这台服务器支持的 Debian 版本")) from None
     except Exception:
         raise HTTPException(502, T("暂时无法读取服务器详情")) from None
 
@@ -1872,6 +1875,16 @@ async def server_network(endpoint: str, name: str, request: Request, period: str
                   periods=OV.PERIODS, **view)
 
 
+@app.get("/servers/{endpoint}/{name}/installation", response_class=HTMLResponse)
+async def server_installation(endpoint: str, name: str, request: Request, system: str = "",
+                              user: User = Depends(require_user)):
+    c = _server_client(user, endpoint, name)
+    if not limiter.check(f"ovh_view:{user.id}", 20, 60):
+        raise HTTPException(429, T("请求过于频繁"))
+    view = await _read_service_view(IS.view, c, name, system)
+    return render(request, "server_installation.html", user, endpoint=endpoint, service_name=name, **view)
+
+
 @app.get("/servers/{endpoint}/{name}", response_class=HTMLResponse)
 async def server_detail(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
     c = _server_client(user, endpoint, name)
@@ -1957,6 +1970,9 @@ async def server_action(endpoint: str, name: str, request: Request, user: User =
     if action not in ("boot", "reboot", "install", "boot-restart"):
         raise HTTPException(400)
     target = f"/servers/{endpoint}/{name}"
+    if action == "install" and form.get("advanced_install") == "yes":
+        target = str(request.url_for("server_installation", endpoint=endpoint, name=name).include_query_params(
+            system=str(form.get("system") or "")))
     if action == "install" and form.get("confirm_name") != name:
         flash(request, T("请输入页面显示的服务器名确认重装"), "err")
         return redirect(target)
@@ -1997,7 +2013,9 @@ async def server_action(endpoint: str, name: str, request: Request, user: User =
             disk_group = _f(form, "install_group", int, None)
             task_id = await asyncio.to_thread(A.request_debian_install, c, name, system, form.get("install_key") or "",
                                               disk_group=disk_group, disk_revision=str(form.get("disk_revision") or ""),
-                                              keep_other_groups=form.get("keep_other_groups") == "yes")
+                                              keep_other_groups=form.get("keep_other_groups") == "yes",
+                                              storage_json=str(form.get("storage_json") or "").strip(),
+                                              partition_scheme=str(form.get("partition_scheme") or ""))
             audit(request, user.id, "server_install", f"{endpoint}/{name} os={system} task={task_id}")
             flash(request, T("已提交重装请求（OVH 任务 #{0}）", task_id) if task_id else T("已提交重装请求"))
     except A.ServerNotFound:
@@ -2021,6 +2039,8 @@ async def server_action(endpoint: str, name: str, request: Request, user: User =
         flash(request, T("请选择这台服务器支持的 Debian 版本"), "err")
     except A.InvalidInstallStorage:
         flash(request, T("磁盘组与页面显示的配置有出入，请刷新后重新确认。"), "err")
+    except IS.InvalidStorage as e:
+        flash(request, str(e), "err")
     except A.InstallInProgress:
         flash(request, T("OVH 已有重装任务在处理，请查看安装进度。"), "err")
     except A.Denied:

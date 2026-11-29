@@ -142,6 +142,10 @@ class FakeAccountOVH:
                     "customerCode": "4821-9034-12", "ovhSubsidiary": "IE", "ovhCompany": "ovh",
                     "legalform": "corporation", "state": "complete", "kycValidated": True,
                     "currency": {"code": "EUR", "symbol": "€"}}
+        if path == "/dedicated/installationTemplate/debian12_64":
+            return {"filesystems": ["ext4", "xfs", "swap", "zfs"], "lvmReady": True, "rootMountpoint": "/"}
+        if path == "/dedicated/installationTemplate/debian12_64/partitionScheme":
+            return ["default"]
         if path == "/me/debtAccount":
             return {"dueAmount": {"value": 0.0, "text": "0.00 €", "currencyCode": "EUR"},
                     "pendingAmount": {"value": 0.0, "text": "0.00 €", "currencyCode": "EUR"},
@@ -265,6 +269,8 @@ class FakeAccountOVH:
                 return {"ovh": ["debian12_64", "debian13_64"]}
             if rest == "install/status":
                 return {"elapsedTime": 125, "progress": [{"comment": "Installing Debian", "status": "done"}]}
+            if rest == "install/hardwareRaidProfile":
+                return {"controllers": [{"model": "fixture", "disks": [{"diskGroupId": 2, "names": ["c0:d0", "c0:d1"]}]}]}
             if rest == "ongoing":
                 return [{"description": "Datacenter maintenance fixture", "todoDate": _iso(0)}]
             if rest == "intervention":

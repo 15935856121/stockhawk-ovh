@@ -469,17 +469,23 @@ def switch_boot_and_reboot(c, name: str, current_boot: int, target_boot: int, re
 
 def request_debian_install(c, name: str, system: str, public_key: str, *,
                            disk_group: int | None = None, disk_revision: str = "",
-                           keep_other_groups: bool = False) -> int | None:
+                           keep_other_groups: bool = False, storage_json: str = "", partition_scheme: str = "") -> int | None:
     path = _owned_server_path(c, name)
     templates = _debian_templates(_get(c, path + "/install/compatibleTemplates") or {})
     if system not in templates:
         raise InvalidInstallTemplate()
     payload = {"operatingSystem": system, "customizations": {"sshKey": _public_ssh_key(public_key)}}
-    if disk_group is not None or disk_revision or keep_other_groups:
-        layout = _install_disk_layout(_get(c, path + "/specifications/hardware") or {})
+    if disk_group is not None or disk_revision or keep_other_groups or storage_json or partition_scheme:
+        hardware = _get(c, path + "/specifications/hardware") or {}
+        layout = _install_disk_layout(hardware)
         if not layout or disk_revision != layout["revision"] or disk_group not in layout["groups"]:
             raise InvalidInstallStorage()
-        payload["storage"] = [{"diskGroupId": disk_group, "partitioning": {"schemeName": "default"}}]
+        if storage_json or partition_scheme:
+            from .install_storage import compile_options
+            custom = compile_options(c, path, system, hardware, disk_group, storage_json, partition_scheme)
+        else:
+            custom = {"partitioning": {"schemeName": "default"}}
+        payload["storage"] = [{"diskGroupId": disk_group, **custom}]
         if keep_other_groups:
             payload["storage"].extend({"diskGroupId": group, "erase": False}
                                       for group in layout["groups"] if group != disk_group)
