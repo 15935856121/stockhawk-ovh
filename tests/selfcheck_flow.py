@@ -29,7 +29,6 @@ class R:
     def json(self): return {"ok": True, "result": {"message_id": 1}}
 N.httpx.post = lambda url, json=None, timeout=None: (SENT.append(("tg", json)), R())[1]
 N.post_json = lambda url, payload, **k: (SENT.append(("hook", payload)), R())[1]
-N._photo = lambda *args: None
 def cats(): return [p["category"] for k, p in SENT if k == "hook"]
 def hooks(cat): return [p for k, p in SENT if k == "hook" and p["category"] == cat]
 

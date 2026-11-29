@@ -1,5 +1,4 @@
 """Capture desktop and mobile mockups from the actual Telegram renderers."""
-import base64
 import html
 import os
 from pathlib import Path
@@ -18,7 +17,6 @@ from app import labels, notify, stockcard  # noqa: E402
 from app.dcmap import SITES  # noqa: E402
 from app.i18n import T, lang_scope  # noqa: E402
 from app.ovh_engine import dc_label  # noqa: E402
-from app.telegram_image import render  # noqa: E402
 
 CSS = """
   *{box-sizing:border-box}
@@ -29,7 +27,11 @@ CSS = """
   header p{margin:4px 0 0;color:#4b596d}
   .messages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
   .message{min-width:0}
-  .photo{display:block;width:100%;height:auto;border-radius:12px}
+  .bubble{padding:16px;border:1px solid #d9dfe9;border-radius:14px;background:#fff;overflow-wrap:anywhere}
+  .bubble>b:first-child{font-size:16px}
+  .bubble i{font-size:13px;color:#4b596d;font-style:normal}
+  .bubble s{color:#526077}
+  .bubble a{color:#165a9a;font-weight:650;text-underline-offset:3px}
   .actions{display:grid;gap:4px;margin-top:5px}
   .key{border:1px solid #c0d3ec;border-radius:8px;background:#e4eefb;color:#1a4f84;text-align:center;padding:8px;font-weight:600}
   @media(max-width:900px){.messages{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -42,15 +44,13 @@ def stock_preview(sold=False):
     info.update(memory=labels.ram_label(info["memory_code"]), storage=labels.disk_label(info["storage_code"]),
                 city=SITES["rbx"][0], others=dc_label("gra"), detected="2026-11-21 23:04:05",
                 links=stockcard.order_links(**info["order"]))
-    sold_at = "2026-11-21 23:10:12" if sold else ""
-    card, _, keyboard = stockcard.notice(info, sold_at=sold_at)
-    return card.title, render(card, "stock", sold_at=sold_at), keyboard
+    message, _, keyboard = stockcard.render(info, sold_at="2026-11-21 23:10:12" if sold else None)
+    return message, keyboard
 
 
-def bubble(title, photo, keyboard):
+def bubble(message, keyboard):
     buttons = "".join(f'<div class="key">{html.escape(button["text"])}</div>' for row in keyboard for button in row)
-    encoded = base64.b64encode(photo).decode("ascii")
-    return (f'<article class="message"><img class="photo" src="data:image/png;base64,{encoded}" alt="{html.escape(title)}">'
+    return (f'<article class="message"><div class="bubble">{message.replace(chr(10), "<br>")}</div>'
             f'<div class="actions">{buttons}</div></article>')
 
 
@@ -58,10 +58,9 @@ def page(lang):
     with lang_scope(lang):
         orders = []
         for category in ("order", "paid", "delivered", "system"):
-            card = notify.sample_telegram_card(category)
-            _, _, link = notify.SAMPLES[category]
-            buttons = [[{"text": T("查看 OVH 订单"), "url": link}]] if link else []
-            orders.append((card.title, render(card, category), buttons))
+            title, lines, link = notify.SAMPLES[category]
+            message, _ = notify.format_message(category, title, lines, link, card=notify.sample_telegram_card(category))
+            orders.append((message, []))
         messages = [stock_preview(), *orders[:2], stock_preview(sold=True), *orders[2:]]
         title = "Telegram 频道通知预览" if lang == "zh" else "Telegram channel previews"
         subtitle = "StockHawk · 模拟数据" if lang == "zh" else "StockHawk · Sample data"

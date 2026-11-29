@@ -3,10 +3,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data TZ=Asia/Shanghai FORWARDED_ALLOW_IPS=127.0.0.1
 WORKDIR /app
 COPY requirements.txt .
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-noto-cjk \
-    && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 RUN useradd -u 1000 -M -s /usr/sbin/nologin app \

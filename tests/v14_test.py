@@ -38,13 +38,12 @@ with SessionLocal() as db:
 SENT = []
 class R:
     def __init__(self, code=200): self.status_code = code
-    def json(self): return {"ok": True, "result": {"message_id": 1}}
+    def json(self): return {}
 def fake_tg(url, json=None, timeout=None):
     SENT.append(("tg", json["text"])); return R()
 def fake_hook(url, payload, **k):
     SENT.append(("hook", payload)); return R()
 N.httpx.post, N.post_json = fake_tg, fake_hook
-N._photo = lambda *args: None
 
 def sends(fn):
     SENT.clear(); errs = fn(); return list(SENT), errs

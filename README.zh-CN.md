@@ -43,7 +43,7 @@
 - **进行中的任务**：任务页顶部一行显示所有运行中的任务（型号、模式、轮询次数、最后心跳），可一键停止
 - **共享轮询**：同一型号的多个任务只向 OVH 请求一次
 - **实时库存**：按区域 / 目录 / 关键字筛选，一键「抢」
-- **通知**：Telegram 图片卡片及 Webhook，按有货、下单、付款、交付、任务提醒分别设置，附金额和人民币。
+- **通知**：Telegram / Webhook，分类开关（有货 / 提交订单 / 付款 / 交付 / 任务提醒），附金额和人民币
 - **交付跟踪**：按 OVH 订单状态确认交付，并以订单明细中的服务名关联机器。关联后对比实际硬件和官网规格，推送 OVH 登记的上、下行带宽。
 - **我的服务器 / 账号订单**：控制台显示账号已有的服务器（状态、配置、IP、到期时间）；订单记录显示近 90 天订单，自动整理成「型号 · 机房 · CPU / 配置 / 周期」，账单、欠款支付、退款显示为简短标签，原始明细可展开
 - **独服管理**：从「我的服务器」点机器名称，查看硬件、上下行、启动选项和最近任务。可以设置救援 SSH 公钥及下次启动方式、硬重启，也能核对服务名后提交 Debian 重装。写操作需要相应的 OVH `PUT /dedicated/server/{serviceName}`、`POST /dedicated/server/{serviceName}/reboot` 或 `POST /dedicated/server/{serviceName}/reinstall` 权限。
@@ -158,7 +158,6 @@ ln -sf /opt/ovh-sniper/manage.sh /usr/local/bin/ovh-sniper
 浏览器打开 `http://服务器IP:8000` 登录，然后到「OVH 密钥」页填写 API 密钥。
 
 > 不用 Docker 也能运行：`python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`，然后 `./run.sh`（读取 `.env`，默认只监听 127.0.0.1）。账号同样用 `.venv/bin/python -m app.cli create-admin` 创建。
-> Debian 原生运行时安装 `fonts-noto-cjk` 即可生成 Telegram 图片卡片。图片生成失败时会发送文字通知。
 
 ### 导入旧版 Go OVH Sniper 任务
 

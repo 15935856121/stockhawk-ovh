@@ -8,4 +8,3 @@ httpx==0.28.1
 ovh==1.2.0
 bcrypt==5.0.0
 cryptography==50.0.2
-Pillow==13.0.0

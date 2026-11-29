@@ -5,7 +5,6 @@ Categories (each switchable per user): stock 有货 / order 提交订单 / paid 
 from __future__ import annotations
 
 import datetime as dt
-import json
 import logging
 import re
 import threading
@@ -17,7 +16,7 @@ from .db import SessionLocal
 from .models import NotifySetting, User
 from .netguard import Blocked, post_json
 from .security import dec
-from .i18n import T, TDict, get_lang, lang_scope, norm, relang
+from .i18n import T, TDict, lang_scope, norm, relang
 from . import stockcard
 from .telegram_message import TelegramCard
 
@@ -70,16 +69,10 @@ def _settings(user_id: int) -> dict | None:
                 "gap": ns.stock_debounce if ns.stock_debounce is not None else 600}
 
 
-def tg_call(token: str, method: str, payload: dict, *, photo: bytes | None = None) -> tuple[dict | None, str]:
+def tg_call(token: str, method: str, payload: dict) -> tuple[dict | None, str]:
     """Telegram Bot API call -> (result, error). Errors never contain the token."""
     try:
-        url = f"https://api.telegram.org/bot{token}/{method}"
-        if photo is None:
-            r = httpx.post(url, json=payload, timeout=10)
-        else:
-            data = {key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list, bool))
-                    else str(value) for key, value in payload.items()}
-            r = httpx.post(url, data=data, files={"photo": ("stockhawk.png", photo, "image/png")}, timeout=10)
+        r = httpx.post(f"https://api.telegram.org/bot{token}/{method}", json=payload, timeout=10)
         try:
             j = r.json()
         except Exception:
@@ -89,34 +82,6 @@ def tg_call(token: str, method: str, payload: dict, *, photo: bytes | None = Non
         return j.get("result") or {}, ""
     except Exception as e:
         return None, f"Telegram: {type(e).__name__}"
-
-
-def _photo(card: TelegramCard, category: str, sold_at: str = "") -> bytes | None:
-    try:
-        from .telegram_image import render
-        return render(card, category, sold_at=sold_at)
-    except Exception as e:
-        log.warning("Telegram card image generation failed: %s", type(e).__name__)
-        return None
-
-
-def _send_telegram(token, chat, card, category, text, keyboard=()):
-    common = {"chat_id": chat}
-    if keyboard:
-        common["reply_markup"] = {"inline_keyboard": keyboard}
-    photo = _photo(card, category)
-    if photo is not None:
-        result, error = tg_call(token, "sendPhoto", {**common, "caption": relang(card.title, get_lang())[:180]}, photo=photo)
-        if not error:
-            return result, "", True
-        # A definite photo rejection permits a text fallback. An uncertain send can already be visible.
-        if not error.startswith("Telegram HTTP 400 ") and "not enough rights to send photos" not in error.lower():
-            return result, error, True
-    if category != "stock":
-        common.pop("reply_markup", None)
-    result, error = tg_call(token, "sendMessage", {**common, "text": text, "parse_mode": "HTML",
-                                                   "disable_web_page_preview": True})
-    return result, error, False
 
 
 # ---------------------------------------------------------------- restock cards (send, then edit when sold out)
@@ -164,18 +129,20 @@ def send_card(user_id: int, info: dict, *, ref: str, dedupe_key: str | None = No
                 info_l["others"] = ", ".join(dc_label(d) for d in info["others_codes"])
             if isinstance(info.get("order"), dict):   # buttons: labels in the notification language
                 info_l["links"] = stockcard.order_links(**info["order"])
-            card, plain, kb = stockcard.notice(info_l)
+            tg, plain, kb = stockcard.render(info_l)
             card_title = T("OVH 补货通知")
         errors = []
         if st["token"] and st["chat"]:
-            with lang_scope(st["lang"]):
-                res, err, photo = _send_telegram(st["token"], st["chat"], card, "stock", card.render(), kb)
+            payload = {"chat_id": st["chat"], "text": tg, "parse_mode": "HTML", "disable_web_page_preview": True}
+            if kb:
+                payload["reply_markup"] = {"inline_keyboard": kb}
+            res, err = tg_call(st["token"], "sendMessage", payload)
             if err:
                 errors.append(err)
             elif res.get("message_id"):
                 with _lock:
                     _cards[ref] = {"token": st["token"], "chat": st["chat"], "mid": res["message_id"], "info": info_l,
-                                   "lang": st["lang"], "user": user_id, "photo": photo}
+                                   "lang": st["lang"], "user": user_id}
                     while len(_cards) > CARD_KEEP:
                         _cards.pop(next(iter(_cards)))
         if st["hook"]:
@@ -209,22 +176,11 @@ def mark_sold(ref: str, ts: float | None = None, wait: float = 30.0) -> list[str
         _pending.pop(ref, None)
     if not c:
         return []
-    common = {"chat_id": c["chat"], "message_id": c["mid"], "reply_markup": {"inline_keyboard": []}}
     with lang_scope(c["lang"]):
-        sold_at = _local(ts or time.time())
-        card, _, _ = stockcard.notice(c["info"], sold_at=sold_at)
-        if c.get("photo"):
-            photo = _photo(card, "stock", sold_at)
-            caption = f"{card.title}\n{T('售罄时间：{0}', sold_at)}"
-            if photo is not None:
-                media = {"type": "photo", "media": "attach://photo", "caption": caption}
-                _, err = tg_call(c["token"], "editMessageMedia", {**common, "media": media}, photo=photo)
-                if not err:
-                    return []
-            _, err = tg_call(c["token"], "editMessageCaption", {**common, "caption": caption})
-        else:
-            _, err = tg_call(c["token"], "editMessageText", {**common, "text": card.render(sold_at=sold_at),
-                                                             "parse_mode": "HTML", "disable_web_page_preview": True})
+        tg, _plain, _kb = stockcard.render(c["info"], sold_at=_local(ts or time.time()))
+    _res, err = tg_call(c["token"], "editMessageText", {"chat_id": c["chat"], "message_id": c["mid"], "text": tg,
+                                                       "parse_mode": "HTML", "disable_web_page_preview": True,
+                                                       "reply_markup": {"inline_keyboard": []}})
     if err:
         log.warning("notify card edit user=%s: %s", c.get("user"), err)
         return [err]
@@ -237,12 +193,8 @@ def format_message(category: str, title: str, lines: list[str], link: str | None
     head = T("【{0}】{1}", CATEGORIES.get(category, T("通知")), title)
     plain = "\n".join([head, *lines] + ([link] if link else []))
     card = card or TelegramCard(title, notes=tuple(lines))
-    label = _link_label(category)
+    label = T("查看 OVH 订单") if category in ("order", "paid", "delivered") else T("打开链接")
     return card.render(link=link, link_label=label), plain
-
-
-def _link_label(category):
-    return T("查看 OVH 订单") if category in ("order", "paid", "delivered") else T("打开链接")
 
 
 def send(user_id: int, event: str, text: str, data: dict | None = None, *, title: str = "",
@@ -268,14 +220,22 @@ def send(user_id: int, event: str, text: str, data: dict | None = None, *, title
     with lang_scope(lang):
         text, title = relang(text or "", lang), relang(title or "", lang)
         lines = [x for x in text.splitlines() if x.strip()]
-        card = card or TelegramCard(title or event, notes=tuple(lines))
         tg, plain = format_message(cat, title or event, lines, link, card=card)
         cat_name = CATEGORIES.get(cat)
-        if token and chat:
-            keyboard = [[{"text": _link_label(cat), "url": link}]] if link and link.startswith(("https://", "http://")) else []
-            _, error, _ = _send_telegram(token, chat, card, cat, tg, keyboard)
-            if error:
-                errors.append(error)
+    if token and chat:
+        try:
+            r = httpx.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                           json={"chat_id": chat, "text": tg, "parse_mode": "HTML", "disable_web_page_preview": True},
+                           timeout=10)
+            if r.status_code != 200:
+                desc = ""
+                try:
+                    desc = r.json().get("description", "")
+                except Exception:
+                    pass
+                errors.append(f"Telegram HTTP {r.status_code} {desc[:160]}")
+        except Exception as e:
+            errors.append(f"Telegram: {type(e).__name__}")
     if hook:
         try:
             r = post_json(hook, {"event": event, "category": cat, "categoryName": cat_name, "lang": lang, "title": title or event,

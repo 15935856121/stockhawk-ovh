@@ -64,9 +64,9 @@ def _money(sym: str, v) -> str:
     return "–" if v is None else f"{sym}{v:,.2f}"
 
 
-def notice(info: dict, sold_at: str | None = None) -> tuple[TelegramCard, str, list[list[dict]]]:
+def render(info: dict, sold_at: str | None = None) -> tuple[str, str, list[list[dict]]]:
     """info: name, cpu, memory, storage, dc, city, availability, sym, price, setup, cny_price, mode, task, detected,
-    links=[(label,url)]. -> (Telegram card, plain text, inline keyboard)"""
+    links=[(label,url)]. -> (telegram HTML, plain text, inline_keyboard)"""
     title = T("OVH 补货通知")
     name = info.get("name") or T("独立服务器")
     head = T("{0} 补货了", info.get("name") or "") + (T("（{0}）", info["mode"]) if info.get("mode") else "")
@@ -116,9 +116,4 @@ def notice(info: dict, sold_at: str | None = None) -> tuple[TelegramCard, str, l
     else:
         plain = "\n".join([title, *body_plain])
         kb = [[{"text": lab, "url": url}] for lab, url in (info.get("links") or [])]
-    return card, plain, kb
-
-
-def render(info: dict, sold_at: str | None = None) -> tuple[str, str, list[list[dict]]]:
-    card, plain, keyboard = notice(info, sold_at)
-    return card.render(sold_at=sold_at or ""), plain, keyboard
+    return card.render(sold_at=sold_at or ""), plain, kb
