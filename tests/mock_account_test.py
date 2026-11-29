@@ -362,6 +362,9 @@ def test_view_routes():
               and FakeViews.writes[-1] == ("/ip/203.0.113.18%2F32/reverse",
                                           {"ipReverse": "203.0.113.18", "reverse": "new.example.test"}),
               "web: rDNS uses the provider's exact allocated block and preserves server context")
+        renewal = client.get(server + "/renewal")
+        check(renewal.status_code == 200 and "23.00 EUR" in renewal.text,
+              "web: dedicated renewal adds the billed options to the base price")
         page = client.get(server + "/comparison")
         check(page.status_code == 200 and "current service billing record" in page.text and "Switch dedicated server" in page.text,
               "web: dedicated hardware comparison uses the billed options and retains server navigation")

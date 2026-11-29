@@ -3,9 +3,11 @@ import ipaddress
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal, InvalidOperation
 from urllib.parse import quote, urlsplit
 
 from . import account as A
+from . import fx as FX
 from . import ovh_views as OV
 from .i18n import T, TDict
 
@@ -311,13 +313,48 @@ def _console_url(value):
     raise InvalidServiceAction(T("OVH 返回的控制台地址无法安全打开，请在官方面板进入控制台。"))
 
 
-def renewal_settings(c, name, kind):
+def _billing_price(service):
+    billing = service.get("billing") or {}
+    option = billing.get("pricing") or {}
+    price = option.get("price") or {}
+    currency = price.get("currencyCode") or ""
+    if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+        return None
+    try:
+        value = Decimal(str(price.get("value")))
+    except InvalidOperation:
+        return None
+    if not value.is_finite() or value < 0:
+        return None
+    return value, currency, option.get("duration") or "", option.get("interval")
+
+
+def renewal_price(c, path, service):
+    main = _billing_price(service)
+    if main is None:
+        return {}
+    base, currency, duration, interval = main
+    options, failure = OV._read(c, path + "/options")
+    partial = bool(failure) or not isinstance(options, list)
+    total = base
+    for option in options or []:
+        part = _billing_price(option) if isinstance(option, dict) else None
+        if part is None or part[1:] != main[1:]:
+            partial = True
+        else:
+            total += part[0]
+    return {"total": f"{total:.2f} {currency}", "duration": duration, "partial": partial,
+            "cny": FX.cny(float(total), currency)}
+
+
+def renewal_settings(c, name, kind, include_price=False):
     root = _vps_path(c, name) if kind == "vps" else A._owned_server_path(c, name)
     legacy = A._get(c, root + "/serviceInfos") or {}
     service_id = legacy.get("serviceId")
     if type(service_id) is not int or service_id <= 0:
         return {"error": "unavailable"}
-    response, error = OV._read(c, f"/services/{service_id}")
+    path = f"/services/{service_id}"
+    response, error = OV._read(c, path)
     if error:
         return {"error": error}
     billing = (response or {}).get("billing") or {}
@@ -329,7 +366,9 @@ def renewal_settings(c, name, kind):
     old = legacy.get("renew") or {}
     locked = old.get("forced") is True or old.get("deleteAtExpiration") is True or termination
     mode, period = current.get("mode") or "", current.get("period") or ""
-    return {"service_id": service_id, "mode": mode, "period": period, "expiration": legacy.get("expiration"),
+    price = renewal_price(c, path, response or {}) if include_price else {}
+    return {"service_id": service_id, "mode": mode, "period": period, "price": price,
+            "expiration": legacy.get("expiration"),
             "modes": [x for x in RENEW_MODES if x in modes], "locked": locked,
             "editable": not locked and mode in RENEW_MODES and bool(re.fullmatch(r"P[1-9][0-9]*[MY]", period))}
 

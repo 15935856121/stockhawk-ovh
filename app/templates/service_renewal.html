@@ -12,6 +12,9 @@
     <dt>{{ _("当前续费方式") }}</dt><dd>{{ mode_names.get(renewal.mode, renewal.mode) or '–' }}</dd>
     <dt>{{ _("当前续费周期") }}</dt><dd>{{ renewal.period or '–' }}</dd>
     <dt>{{ _("到期") }}</dt><dd>{{ renewal.expiration or '–' }}</dd>
+    {% if renewal.price %}
+    <dt>{{ _("续费报价（未税）") }}</dt><dd class="wrap">{{ renewal.price.total }}{% if renewal.price.duration %} · <code class="pc">{{ renewal.price.duration }}</code>{% endif %}{% if renewal.price.cny %} <small class="muted">{{ renewal.price.cny }}</small>{% endif %}{% if renewal.price.partial %} <span class="tag amber">{{ _("已知费用部分") }}</span>{% endif %}</dd>
+    {% endif %}
   </dl>
   {% if renewal.editable and renewal.modes %}
   <form method="post" action="{{ request.url_for('vps_renewal_action' if kind == 'vps' else 'server_renewal_action', endpoint=endpoint, name=service_name) }}">

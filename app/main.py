@@ -1877,7 +1877,7 @@ async def service_renewal(endpoint: str, name: str, request: Request, user: User
     kind = "vps" if request.scope["route"].name == "vps_renewal" else "servers"
     if not limiter.check(f"ovh_view:{user.id}", 20, 60):
         raise HTTPException(429, T("请求过于频繁"))
-    renewal = await _read_service_view(SD.renewal_settings, c, name, kind)
+    renewal = await _read_service_view(SD.renewal_settings, c, name, kind, kind == "servers")
     return render(request, "service_renewal.html", user, endpoint=endpoint, service_name=name, kind=kind,
                   renewal=renewal, mode_names=SD.RENEW_MODES)
 

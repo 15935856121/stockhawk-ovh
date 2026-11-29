@@ -211,12 +211,18 @@ class FakeAccountOVH:
         if path in ("/services/8801", "/services/8802"):
             return {"resource": {"product": {"description": "Intel Xeon E-2386G"}},
                     "billing": {"plan": {"invoiceName": "RISE-1", "code": "24rise01-v2"},
+                                "pricing": {"duration": "P1M", "interval": 1,
+                                            "price": {"value": 20, "currencyCode": "EUR"}},
                                 "renew": {"current": {"mode": "automatic", "period": "P1Y"},
                                          "capacities": {"mode": ["automatic", "manual"]}},
                                 "lifecycle": {"current": {"pendingActions": []}}}}
         if path == "/services/8802/options":
-            return [{"billing": {"plan": {"code": "ram-32g-ddr4-2400"}}},
-                    {"billing": {"plan": {"code": "softraid-2x512nvme"}}}]
+            return [{"billing": {"plan": {"code": "ram-32g-ddr4-2400"},
+                                 "pricing": {"duration": "P1M", "interval": 1,
+                                             "price": {"value": 3, "currencyCode": "EUR"}}}},
+                    {"billing": {"plan": {"code": "softraid-2x512nvme"},
+                                 "pricing": {"duration": "P1M", "interval": 1,
+                                             "price": {"value": 0, "currencyCode": "EUR"}}}}]
         if path == "/support/tickets":
             return [] if m == "empty" else [101]
         if path == "/support/tickets/101":
