@@ -13,11 +13,21 @@ def _text(value: str, limit: int) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class ShareCard:
+    """Export-only content assembled from shareable fields by the event producer."""
+
+    title: str
+    fields: tuple[tuple[str, str], ...]
+    sample: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class TelegramCard:
     title: str
     fields: tuple[tuple[str, str], ...] = ()
     notes: tuple[str, ...] = ()
     context: str = ""
+    share: ShareCard | None = None
 
     def render_rich(self, *, sold_at: str = "") -> dict[str, str]:
         """Build an InputRichMessage with client-rendered, selectable table cells."""

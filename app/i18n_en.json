@@ -1430,6 +1430,8 @@
  "美国区": "United States",
  "耗时": "Duration",
  "联系邮箱": "Email",
+ "脱敏分享": "Redacted share copy",
+ "脱敏测试样例": "Redacted test sample",
  "自动备份": "Automated backup",
  "自动滚动": "Auto-scroll",
  "自动续费": "Auto-renew",
