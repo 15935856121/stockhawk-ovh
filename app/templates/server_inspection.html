@@ -16,6 +16,7 @@
   {% include "_server_ip.html" %}
 {% else %}
   {% if section == 'options' %}{% include "_server_backup.html" %}{% endif %}
+  {% if section == 'network' %}{% include "_server_virtual.html" %}{% endif %}
   {{ service_panels(panels) }}
 {% endif %}
 {% endblock %}

@@ -79,6 +79,8 @@ ACCESS_RULES = [
     {"method": "GET", "path": "/dedicated/server/*"},
     {"method": "GET", "path": "/dedicated/installationTemplate/*"},
     {"method": "GET", "path": "/ip/*"},
+    {"method": "GET", "path": "/vrack"},
+    {"method": "GET", "path": "/vrack/*"},
     {"method": "GET", "path": "/vps"},
     {"method": "GET", "path": "/vps/*"},
     {"method": "GET", "path": "/support/tickets"},

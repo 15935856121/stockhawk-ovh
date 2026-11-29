@@ -63,15 +63,15 @@ def server_inspection(c, name, section):
             _details(c, root, "/intervention", T("维护记录"), [("type", T("类型")), ("date", T("时间"))]),
             _bios(c, root),
         ]
-    if section == "network":
-        return [
-            _object(c, root, "/features/firewall", T("防火墙"),
-                    [("enabled", T("已启用")), ("mode", T("模式")), ("model", T("型号"))]),
-            _object(c, root, "/burst", T("突发带宽"), [("status", T("状态")), ("capacity", T("带宽"))]),
-            _values(c, root, "/vrack", "vRack", T("服务名")),
-            _details(c, root, "/virtualMac", T("虚拟 MAC"), [("macAddress", "MAC"), ("type", T("类型"))]),
-            _values(c, root, "/virtualNetworkInterface", T("虚拟网卡"), T("编号")),
-        ]
+
+
+def server_network_panels(c, root):
+    return [
+        _object(c, root, "/features/firewall", T("防火墙"),
+                [("enabled", T("已启用")), ("mode", T("模式")), ("model", T("型号"))]),
+        _object(c, root, "/burst", T("突发带宽"), [("status", T("状态")), ("capacity", T("带宽"))]),
+        _values(c, root, "/virtualNetworkInterface", T("虚拟网卡"), T("编号")),
+    ]
 
 
 def server_options(c, root):

@@ -146,6 +146,10 @@ class FakeAccountOVH:
             return {"filesystems": ["ext4", "xfs", "swap", "zfs"], "lvmReady": True, "rootMountpoint": "/"}
         if path == "/dedicated/installationTemplate/debian12_64/partitionScheme":
             return ["default"]
+        if path == "/vrack":
+            return ["pn-fixture-1", "pn-fixture-2"]
+        if path == "/vrack/pn-fixture-2/allowedServices":
+            return {"dedicatedServer": ["ns3141592.ip-203-0-113.eu"]}
         if path == "/me/debtAccount":
             return {"dueAmount": {"value": 0.0, "text": "0.00 €", "currencyCode": "EUR"},
                     "pendingAmount": {"value": 0.0, "text": "0.00 €", "currencyCode": "EUR"},
@@ -279,6 +283,16 @@ class FakeAccountOVH:
                 return {"type": "diskReplacement", "date": _iso(5)}
             if rest == "features/firewall":
                 return {"enabled": False, "mode": "manual", "model": "example"}
+            if rest == "vrack":
+                return ["pn-fixture-1"]
+            if rest == "virtualMac":
+                return ["02:00:00:00:00:09"]
+            if rest == "virtualMac/02:00:00:00:00:09":
+                return {"macAddress": "02:00:00:00:00:09", "type": "ovh"}
+            if rest == "virtualMac/02:00:00:00:00:09/virtualAddress":
+                return ["198.51.100.198"]
+            if rest == "virtualMac/02:00:00:00:00:09/virtualAddress/198.51.100.198":
+                return {"ipAddress": "198.51.100.198", "virtualMachineName": "vm-fixture"}
             if rest == "features/backupFTP" and s["info"]["ip"] == "203.0.113.18":
                 return {"ftpBackupName": "ftpbackup.example.test", "type": "included",
                         "quota": {"value": 500, "unit": "GB"}, "usage": {"value": 13, "unit": "GB"}}
@@ -336,7 +350,8 @@ class FakeAccountOVH:
             return {"": {**s["info"], "bootId": 1, "serverId": 314159, "region": "eu-west-gra", "supportLevel": "pro",
                          "powerState": "poweron"},
                     "serviceInfos": s["si"], "specifications/hardware": {**s["hw"], "bootMode": "uefi", "processorArchitecture": "x86_64"},
-                    "specifications/network": {**s["net"], "routing": {"ipv4": {"gateway": "203.0.113.254"}}},
+                    "specifications/network": {**s["net"], "vmac": {"supported": True},
+                                               "routing": {"ipv4": {"gateway": "203.0.113.254"}}},
                     "ips": s["ips"]}.get(rest) or self._404(path)
         if p and p[0] == "ip":
             if path == "/ip/203.0.113.18%2F32/reverse":

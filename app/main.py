@@ -43,6 +43,7 @@ from . import server_backup as SB
 from . import server_ip as SIP
 from . import restock_history as RH
 from . import install_storage as IS
+from . import server_virtual as SV
 from . import support as SP
 from . import order_payments as OP
 from . import hardware_compare as HW
@@ -1654,6 +1655,8 @@ async def server_inspection(endpoint: str, name: str, request: Request, section:
         raise HTTPException(429, T("请求过于频繁"))
     if section == "ip":
         view = await _read_service_view(SIP.ip_settings, c, name)
+    elif section == "network":
+        view = await _read_service_view(SV.network_settings, c, name)
     elif section == "options":
         view = await _read_service_view(SB.backup_settings, c, name, endpoint)
     else:
@@ -1685,6 +1688,32 @@ async def server_ip_action(endpoint: str, name: str, request: Request, user: Use
     except Exception:
         flash(request, T("OVH 未确认设置结果，请刷新后核对。"), "err")
     return redirect(f"/servers/{endpoint}/{name}/inspection?section=ip")
+
+
+@app.post("/servers/{endpoint}/{name}/inspection/network")
+async def server_network_action(endpoint: str, name: str, request: Request, user: User = Depends(require_user)):
+    form = await form_csrf(request)
+    c = _server_client(user, endpoint, name)
+    action = form.get("action")
+    if action not in SV.ACTIONS:
+        raise HTTPException(400)
+    if not limiter.check(f"server_network_change:{user.id}:{endpoint}:{name}", 1, 5):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    options = {field: str(form.get(field) or "").strip() for field in ("address", "mac", "rack", "machine", "kind")}
+    try:
+        task = await asyncio.to_thread(SV.change_network, c, name, action, **options)
+        task_id = (task or {}).get("taskId") or (task or {}).get("id")
+        audit(request, user.id, "server_" + action, f"{endpoint}/{name} task={task_id}")
+        flash(request, T("已提交网络变更（OVH 任务 #{0}）", task_id) if task_id else T("已提交网络变更。"))
+    except A.ServerNotFound:
+        raise HTTPException(404) from None
+    except SD.InvalidServiceAction as e:
+        flash(request, str(e), "err")
+    except A.Denied:
+        flash(request, T("OVH 密钥缺少此操作的权限"), "err")
+    except Exception:
+        flash(request, T("OVH 未确认设置结果，请刷新后核对。"), "err")
+    return redirect(f"/servers/{endpoint}/{name}/inspection?section=network")
 
 
 @app.post("/servers/{endpoint}/{name}/inspection/backup")

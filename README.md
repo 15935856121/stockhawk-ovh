@@ -56,6 +56,10 @@ A self-hosted web panel that **watches OVH dedicated-server stock and orders aut
 - **Dedicated IP and DNS.** View assigned IPv4 and IPv6 ranges, manage reverse and secondary DNS, and check or change permanent DDoS mitigation for IPv4. IP inspection uses `GET /ip/*`. Changes require the corresponding OVH write permissions.
 - **Dedicated backups and upgrades.** Inspect FTP and cloud backups, and see which bandwidth, traffic, backup storage, and Additional IP upgrades OVH offers for the selected server. FTP backup supports activation, FTP/NFS/SMB grants, password reset, and storage deletion.
 - **Dedicated installation and maintenance.** Check the power state reported by OVH and follow ongoing maintenance and installation. Open a support ticket prefilled with the service name. A Debian reinstall can target a specific disk group and retain the data on the other groups.
+- **Rescue and advanced installation.** Switch to rescue or disk boot and request a hard reboot in one action. Review the latest reboot task, and configure Debian installation with a provider preset or custom OVH partitioning and RAID JSON.
+- **Virtual networking.** Create, reuse, or unlink a virtual MAC for an assigned Additional IPv4, and manage dedicated-server vRack membership.
+- **Restock history.** Task details retain the last 200 transitions from unavailable to available for matching configurations and datacenters. The first observation establishes the baseline.
+- **Official live chat.** The support page opens OVH dedicated server or VPS chat in English using the active EU or CA account. It requires `GET /me` and `POST /auth/token`. The US page links to the official help center.
 - **My servers / account orders.**
   - The dashboard lists your existing servers: state, configuration, IP and expiry.
   - The orders page shows the last 90 days, summarised as "plan · datacenter · CPU / config / term".

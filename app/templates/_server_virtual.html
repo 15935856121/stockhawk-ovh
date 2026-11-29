@@ -1,0 +1,89 @@
+{% from "_macros.html" import ovh_problem with context %}
+{% set network_url = request.url_for('server_network_action', endpoint=endpoint, name=service_name) %}
+{% macro vm_inputs(mode) %}
+<label for="{{ mode }}-address">{{ _("额外 IPv4") }}</label>
+<input id="{{ mode }}-address" name="address" class="mono" maxlength="15" spellcheck="false" autocomplete="off" required>
+<label for="{{ mode }}-machine">{{ _("虚拟机名称") }}</label>
+<input id="{{ mode }}-machine" name="machine" maxlength="128" autocomplete="off" required>
+{% endmacro %}
+<div class="grid2">
+  <section class="card">
+    <h2>{{ _("虚拟 MAC") }}</h2>
+    {% if mac_supported is sameas false %}<p class="muted">{{ _("此服务器不支持虚拟 MAC。") }}</p>
+    {% elif mac_error %}<p>{{ ovh_problem(mac_error) }}</p>
+    {% else %}
+      {% for item in macs %}
+      <details class="ip-block"{% if loop.first %} open{% endif %}>
+        <summary><strong class="mono" data-private>{{ item.mac }}</strong>{% if item.type %} <span class="tag gray">{{ item.type }}</span>{% endif %}</summary>
+        {% if item.error %}<p>{{ ovh_problem(item.error) }}</p>{% endif %}
+        {% if item.ip_error %}<p>{{ ovh_problem(item.ip_error) }}</p>{% endif %}
+        {% for link in item.addresses %}
+        <div class="row between ip-entry">
+          <div class="wrap"><code data-private>{{ link.key }}</code>
+            {% if link.error %}{{ ovh_problem(link.error) }}{% else %}<span data-private>{{ link.detail.virtualMachineName }}</span>{% endif %}
+          </div>
+          <form method="post" action="{{ network_url }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="mac" value="{{ item.mac }}">
+            <input type="hidden" name="address" value="{{ link.key }}">
+            <button class="btn sm" name="action" value="mac-unlink" data-confirm="{{ _('解除该 IPv4 的虚拟 MAC 关联？虚拟机网络可能中断。') }}">{{ _("解除关联") }}</button>
+          </form>
+        </div>
+        {% endfor %}
+      </details>
+      {% else %}<p class="muted">{{ _("暂无记录") }}</p>{% endfor %}
+      {% if mac_supported or macs %}
+      <details>
+        <summary>{{ _("创建并关联虚拟 MAC") }}</summary>
+        <form method="post" action="{{ network_url }}" class="service-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {{ vm_inputs('vmac-create') }}
+          <label for="vmac-kind">{{ _("类型") }}</label>
+          <select id="vmac-kind" name="kind"><option value="ovh">OVH</option><option value="vmware">VMware ESXi</option></select>
+          <button name="action" value="mac-create">{{ _("创建虚拟 MAC") }}</button>
+        </form>
+      </details>
+      {% endif %}
+      {% if macs %}
+      <details>
+        <summary>{{ _("关联到已有 MAC") }}</summary>
+        <form method="post" action="{{ network_url }}" class="service-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label for="vmac-existing">{{ _("虚拟 MAC") }}</label>
+          <select id="vmac-existing" name="mac" data-private required>
+            {% for item in macs %}<option value="{{ item.mac }}">{{ item.mac }}</option>{% endfor %}
+          </select>
+          {{ vm_inputs('vmac-link') }}
+          <button name="action" value="mac-link">{{ _("关联额外 IP") }}</button>
+        </form>
+      </details>
+      {% endif %}
+    {% endif %}
+  </section>
+  <section class="card">
+    <h2>vRack</h2>
+    {% if joined_error %}<p>{{ ovh_problem(joined_error) }}</p>{% endif %}
+    {% for rack in joined_racks %}
+    <div class="row between ip-entry">
+      <span class="mono" data-private>{{ rack }}</span>
+      <form method="post" action="{{ network_url }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="rack" value="{{ rack }}">
+        <button name="action" value="vrack-leave" class="btn sm" data-confirm="{{ _('让这台服务器退出所选 vRack？依赖它的私有网络可能中断。') }}">{{ _("退出 vRack") }}</button>
+      </form>
+    </div>
+    {% else %}{% if not joined_error %}<p class="muted">{{ _("尚未加入 vRack。") }}</p>{% endif %}{% endfor %}
+    {% if rack_error %}<p>{{ ovh_problem(rack_error) }}</p>{% endif %}
+    {% if eligible_racks %}
+    <form method="post" action="{{ network_url }}" class="service-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="eligible-vrack">{{ _("可加入的 vRack") }}</label>
+      <select id="eligible-vrack" name="rack" data-private required>
+        <option value="" disabled selected>{{ _("选择 vRack") }}</option>
+        {% for rack in eligible_racks %}<option value="{{ rack }}">{{ rack }}</option>{% endfor %}
+      </select>
+      <button name="action" value="vrack-join">{{ _("加入 vRack") }}</button>
+    </form>
+    {% endif %}
+  </section>
+</div>

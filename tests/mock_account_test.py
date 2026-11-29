@@ -23,6 +23,7 @@ from app import service_details as SD  # noqa: E402
 from app import server_backup as SB  # noqa: E402
 from app import server_ip as SIP  # noqa: E402
 from app import install_storage as IS  # noqa: E402
+from app import server_virtual as SV  # noqa: E402
 from app import ovh_engine as E  # noqa: E402
 from app import ovh_views as V  # noqa: E402
 from tests.fake_account import FakeAccountOVH as F  # noqa: E402
@@ -134,6 +135,12 @@ class FakeViews(F):
             return {"function": "reinstallServer", "status": "doing"}
         if self.pending_reboot and path == dedicated + "/task/801":
             return {"function": "hardReboot", "status": "doing"}
+        if path == dedicated + "/ips":
+            return super()._get(path, **kw) + ["198.51.100.192/28"]
+        if path == "/ip/198.51.100.192%2F28":
+            return {"type": "failover", "routedTo": {"serviceName": dedicated.rsplit("/", 1)[1]}}
+        if path == "/ip/203.0.113.18%2F32":
+            return {"type": "dedicated"}
         if path == self.root:
             return [self.mac]
         if path == f"{self.root}/{self.mac}":
@@ -321,6 +328,15 @@ def test_view_routes():
         check(page.status_code == 200 and all(s in page.text for s in (
             "ftpbackup.example.test", "backup-fixture", "198.51.100.128/28", "Add access rule", "2000 Mbps", "failover")),
             "web: backup inventory and upgrade options show the selected server's provider capabilities")
+        page = client.get(server + "/inspection?section=network")
+        check(page.status_code == 200 and all(s in page.text for s in (
+            "Virtual MAC", "vm-fixture", "pn-fixture-1", "pn-fixture-2", "Join vRack")),
+            "web: network settings show the server's addresses, memberships and eligible private networks")
+        response = client.post(server + "/inspection/network", headers=headers, follow_redirects=False,
+                               data={"action": "vrack-join", "rack": "pn-fixture-2", "csrf": token})
+        check(response.status_code == 303 and response.headers.get("location") == server + "/inspection?section=network"
+              and FakeViews.writes[-1] == ("/vrack/pn-fixture-2/dedicatedServer", {"dedicatedServer": server.split("/")[-1]}),
+              "web: vRack attachment targets the selected service and eligible account network")
         total = len(FakeViews.writes)
         response = client.post(server + "/inspection/backup", headers=headers,
                                data={"action": "delete-storage", "confirm_name": "other", "csrf": token})
@@ -385,6 +401,9 @@ for bad_request in (
     lambda: SB.change_backup(service_fake, dedicated_name, "ovh-eu", "add-access", "0.0.0.0/0", ("ftp",)),
     lambda: SB.change_backup(service_fake, dedicated_name, "ovh-eu", "add-access", "198.51.100.128/28"),
     lambda: SB.change_backup(service_fake, dedicated_name, "ovh-us", "activate"),
+    lambda: SV.change_network(service_fake, dedicated_name, "vrack-join", rack="foreign-vrack"),
+    lambda: SV.change_network(service_fake, dedicated_name, "mac-create", address="203.0.113.18", machine="Fixture", kind="ovh"),
+    lambda: SV.change_network(service_fake, dedicated_name, "mac-link", address="198.51.100.199", mac="02:00:00:00:00:99", machine="Fixture"),
 ):
     before = len(service_fake.writes)
     try:
@@ -460,6 +479,15 @@ for group, config in ((1, custom), (2, {"erase": True}), (2, {"partitioning": {"
         check(False, "advanced install rejects incompatible hardware, templates and erase overrides")
 
 root = f"/dedicated/server/{dedicated_name}"
+SV.change_network(service_fake, dedicated_name, "mac-create", address="198.51.100.199", machine="Fixture", kind="vmware")
+check(service_fake.writes[-1] == (root + "/virtualMac",
+                                {"ipAddress": "198.51.100.199", "virtualMachineName": "Fixture", "type": "vmware"}),
+      "virtual MAC creation uses one routed Additional IP and the chosen virtualization type")
+SV.change_network(service_fake, dedicated_name, "mac-unlink", address="198.51.100.198", mac="02:00:00:00:00:09")
+check(service_fake.writes[-1][0] == root + "/virtualMac/02:00:00:00:00:09/virtualAddress/198.51.100.198",
+      "unlinking a virtual MAC targets exactly the current owned IPv4 association")
+SV.change_network(service_fake, dedicated_name, "vrack-leave", rack="pn-fixture-1")
+check(service_fake.writes[-1][0] == root + "/vrack/pn-fixture-1", "leaving vRack is scoped to this server's active membership")
 check(A.switch_boot_and_reboot(service_fake, dedicated_name, 1, 2, public_key) == 802
       and service_fake.writes[-2:] == [(root, {"bootId": 2, "rescueSshKey": public_key}), (root + "/reboot", {})],
       "rescue startup saves the verified SSH key before requesting exactly one reboot")
