@@ -46,6 +46,7 @@ from . import install_storage as IS
 from . import server_virtual as SV
 from . import telegram_download as TD
 from . import order_watch as OW
+from . import server_aliases as SA
 from . import support as SP
 from . import order_payments as OP
 from . import hardware_compare as HW
@@ -1434,8 +1435,10 @@ async def api_account(request: Request, refresh: int = 0, user: User = Depends(r
         servers = data.get("servers")
         if servers and servers["rows"]:
             summaries = HW.comparison_summaries(db, user.id, ep, servers["rows"])
-            if summaries:
-                rows = [{**row, "comparison": summaries.get(row["name"])} for row in servers["rows"]]
+            aliases = SA.read(db, user.id, ep, [row["name"] for row in servers["rows"]])
+            if summaries or aliases:
+                rows = [{**row, "comparison": summaries.get(row["name"]), "alias": aliases.get(row["name"], "")}
+                        for row in servers["rows"]]
                 entry = {**entry, "data": {**data, "servers": {**servers, "rows": rows}}}
         out.append(entry)
     return {"endpoints": out, "ttl": A.CACHE_TTL, "orderDays": A.ORDER_DAYS, "orderLimit": A.ORDER_LIMIT}
@@ -1645,7 +1648,8 @@ async def api_server_directory(user: User = Depends(require_user), db: Session =
                 rows = await asyncio.to_thread(A.fetch_server_directory, client)
             except Exception:
                 return [], endpoint
-        return [{**row, "endpoint": endpoint} for row in rows], None
+        aliases = SA.read(db, user.id, endpoint, [row["name"] for row in rows])
+        return [{**row, "endpoint": endpoint, "alias": aliases.get(row["name"], "")} for row in rows], None
 
     data = await asyncio.gather(*(entries(endpoint) for endpoint in endpoints))
     return {"rows": [row for rows, _ in data for row in rows], "failed": [endpoint for _, endpoint in data if endpoint]}
@@ -1959,10 +1963,28 @@ async def server_detail(endpoint: str, name: str, request: Request, user: User =
             local_order = sdb.scalar(select(Order).where(Order.user_id == user.id, Order.endpoint == endpoint,
                                                         Order.server_name == name, Order.kind == "order").order_by(Order.id.desc()))
             comparison = HW.comparison_summaries(sdb, user.id, endpoint, [view["server"]]).get(name, {})
+            view["server"]["alias"] = SA.read(sdb, user.id, endpoint, [name]).get(name, "")
     except Exception:
         local_order = None
     return render(request, "server_detail.html", user, endpoint=endpoint, local_order=local_order,
                   comparison=comparison, **view)
+
+
+@app.post("/servers/{endpoint}/{name}/alias")
+async def server_alias_save(endpoint: str, name: str, request: Request, user: User = Depends(require_user),
+                            db: Session = Depends(get_db)):
+    form = await form_csrf(request)
+    client = _server_client(user, endpoint, name)
+    if not limiter.check(f"server_alias:{user.id}:{endpoint}:{name}", 1, 3):
+        raise HTTPException(429, T("操作过于频繁，请稍后再试"))
+    await _read_service_view(A._owned_server_path, client, name)
+    alias = str(form.get("alias") or "").strip()
+    if len(alias) > 72 or any(ord(char) < 32 or ord(char) == 127 for char in alias):
+        flash(request, T("别名须为单行，最多 72 个字符。"), "err")
+    else:
+        put_setting(db, SA.key(user.id, endpoint, name), alias)
+        flash(request, T("已保存本地别名。") if alias else T("已清除本地别名。"))
+    return redirect(f"/servers/{endpoint}/{name}")
 
 
 def _confirmed_server_order(db, user, endpoint, name):
@@ -1977,6 +1999,7 @@ async def server_comparison(endpoint: str, name: str, request: Request, user: Us
     if not limiter.check(f"server_comparison:{user.id}", 20, 60):
         raise HTTPException(429, T("请求过于频繁"))
     server = await _read_service_view(A.fetch_server_for_comparison, client, name)
+    server["alias"] = SA.read(db, user.id, endpoint, [name]).get(name, "")
     order = _confirmed_server_order(db, user, endpoint, name)
     purchased = await asyncio.to_thread(HW.purchased_spec, client, server, order)
     measurement = HW.read_measurement(db, user.id, endpoint, name, server["ip"])

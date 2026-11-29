@@ -16,7 +16,7 @@
     if (!rows) return;
     const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const matched = rows.filter(row => {
-      const text = [row.name, row.displayName, row.ip, row.model, row.datacenter, row.endpoint].join(' ').toLowerCase();
+      const text = [row.name, row.alias, row.displayName, row.ip, row.model, row.datacenter, row.endpoint].join(' ').toLowerCase();
       return terms.every(term => text.includes(term));
     });
 
@@ -28,9 +28,15 @@
       if (selected) link.setAttribute('aria-current', 'page');
       const name = document.createElement('span');
       name.dataset.private = '';
-      name.textContent = row.displayName || row.name;
+      name.textContent = row.alias || row.displayName || row.name;
       link.append(name);
       const info = document.createElement('small');
+      if (row.alias) {
+        const service = document.createElement('span');
+        service.dataset.private = '';
+        service.textContent = row.name;
+        info.append(service, ' · ');
+      }
       if (row.ip) {
         const address = document.createElement('span');
         address.dataset.private = '';

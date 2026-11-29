@@ -365,6 +365,13 @@ def test_view_routes():
         renewal = client.get(server + "/renewal")
         check(renewal.status_code == 200 and "23.00 EUR" in renewal.text,
               "web: dedicated renewal adds the billed options to the base price")
+        alias = client.post(server + "/alias", data={"csrf": token, "alias": "Fixture nickname"}, headers=headers,
+                            follow_redirects=False)
+        lookup = client.get("/api/server-directory").json()
+        check(alias.status_code == 303 and any(row.get("alias") == "Fixture nickname" for row in lookup["rows"]),
+              "web: a server-local alias appears in the owned directory")
+        check(client.post("/servers/ovh-eu/unowned.example.test/alias", data={"csrf": token, "alias": "other"},
+                          headers=headers).status_code == 404, "web: aliases require an owned server")
         page = client.get(server + "/comparison")
         check(page.status_code == 200 and "current service billing record" in page.text and "Switch dedicated server" in page.text,
               "web: dedicated hardware comparison uses the billed options and retains server navigation")

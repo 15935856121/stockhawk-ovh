@@ -60,11 +60,12 @@
     const ips = [s.ip, ...(s.ips || [])].filter(Boolean);
     const svc = s.serviceStatus && s.serviceStatus !== "ok" ? " " + tag(SVC_TAG[s.serviceStatus], SVC_CN[s.serviceStatus] || s.serviceStatusCn) : "";
     const subParts = [];
-    if (s.displayName && s.displayName !== s.name) subParts.push(s.displayName);
+    if (s.alias && s.alias !== s.name) subParts.push(s.name);
+    if (s.displayName && s.displayName !== s.name && s.displayName !== s.alias) subParts.push(s.displayName);
     if (s.reverse && s.reverse !== s.name && s.reverse !== s.displayName) subParts.push(s.reverse);
     const detailUrl = `/servers/${encodeURIComponent(ep)}/${encodeURIComponent(s.name)}`;
     return `<div class="srv" data-sstate="${sstate}">
-      <div class="srv-h"><div class="srv-t"><div class="srv-n mono"><a href="${detailUrl}"><span data-private>${esc(s.name)}</span></a>${copyBtn(s.name, T('复制服务器名'), true)}</div>${subParts.length ? `<div class="srv-d"><span data-private>${esc(subParts.join(" · "))}</span></div>` : ""}</div>
+      <div class="srv-h"><div class="srv-t"><div class="srv-n mono"><a href="${detailUrl}"><span data-private>${esc(s.alias || s.name)}</span></a>${copyBtn(s.name, T('复制服务器名'), true)}</div>${subParts.length ? `<div class="srv-d"><span data-private>${esc(subParts.join(" · "))}</span></div>` : ""}</div>
         <div class="row nowrap">${tag(STATE_TAG[s.state], s.stateCn, s.state === "ok" ? "check-circle" : "warning")}${svc}</div></div>
       <div class="srv-meta">${s.dcLabel ? `<span>${ICON("environment")}${esc(s.dcLabel)} <span class="mono muted">${esc(s.datacenter)}</span></span>` : ""}
         ${s.model || s.commercialRange ? `<span>${ICON("cloud-server")}${esc(s.model || s.commercialRange)}</span>` : ""}
@@ -224,7 +225,7 @@
       timer = setTimeout(load, 5000); return;
     }
     for (const e of res.endpoints) {
-      const revision = `${e.fetchedAt}:${(e.data?.servers?.rows || []).map(s => s.comparison?.result || "").join(",")}`;
+      const revision = `${e.fetchedAt}:${(e.data?.servers?.rows || []).map(s => [s.alias, s.comparison?.result].join(":")).join(",")}`;
       if (e.data && revision !== lastData[e.endpoint]) { render(e); lastData[e.endpoint] = revision; }
     }
     searchServers();

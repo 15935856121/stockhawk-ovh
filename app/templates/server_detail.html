@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_macros.html" import ic %}
 {% from "_server_switcher.html" import server_switcher with context %}
-{% block title %}{{ server.displayName or server.name }}{% endblock %}
+{% block title %}{{ server.alias or server.displayName or server.name }}{% endblock %}
 {% block content %}
 {% set st_cls = {'ok': 'green', 'error': 'red', 'hacked': 'red', 'hackedBlocked': 'red'}.get(server.state, 'amber') %}
 <div class="pagehead">
@@ -66,6 +66,16 @@
     <h2>{{ ic("hdd") }} {{ _("OVH 硬件与网络记录") }}</h2>
     {% if server.serverId %}<span class="muted mono small">ID #{{ server.serverId }}</span>{% endif %}
   </div>
+  <details>
+    <summary>{{ _("本地服务器别名") }}</summary>
+    <form method="post" action="{{ request.url_for('server_alias_save', endpoint=endpoint, name=server.name) }}" class="service-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="server-alias">{{ _("别名") }}</label>
+      <input id="server-alias" name="alias" value="{{ server.alias or '' }}" data-private maxlength="72" autocomplete="off">
+      <p class="muted small">{{ _("留空后保存即可清除别名。") }}</p>
+      <button class="btn">{{ _("保存别名") }}</button>
+    </form>
+  </details>
   <div class="grid2">
     <dl class="srv-kv" style="border-top:0;padding-top:0">
       <dt>{{ _("服务器名") }}</dt>
