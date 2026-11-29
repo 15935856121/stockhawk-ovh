@@ -136,12 +136,12 @@ with TestClient(app, base_url=B) as c:
                 check("[pay] 付款通知 sent", len(hooks("paid")) == 1, cats())
             RESULTS[mode] = o.id if o else None
         tg = [x for k, x in SENT if k == "tg"]
-        check(f"[{mode}] Telegram restock card and categorized HTML notifications",
-              tg and all(x["parse_mode"] == "HTML" for x in tg)
-              and tg[0]["text"].startswith("<b>补货 · RISE-1</b>")
-              and all(x["text"].startswith("<b>") for x in tg[1:]), tg[:2])
+        cards = [item["rich_message"]["html"] for item in tg]
+        check(f"[{mode}] Telegram sends native rich cards for stock and other events",
+              cards and cards[0].startswith("<h3>补货 · RISE-1</h3>") and "<table bordered compact>" in cards[0]
+              and all(html.startswith("<h3>") for html in cards[1:]), cards[:2])
         if mode != "dry":
-            card = next((x["text"] for x in tg if x["text"].startswith("<b>已下单 · ")), "")
+            card = next((html for html in cards if html.startswith("<h3>已下单 · ")), "")
             payment = "待手动付款" if mode == "order" else "等待自动扣款确认"
             check(f"[{mode}] order card shows model, amount, payment mode and progress",
                   "RISE-1" in card and "≈ ¥" in card and payment in card and "1/1" in card, card)

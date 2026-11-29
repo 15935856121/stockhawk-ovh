@@ -28,7 +28,12 @@ CSS = """
   .messages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
   .message{min-width:0}
   .bubble{padding:16px;border:1px solid #d9dfe9;border-radius:14px;background:#fff;overflow-wrap:anywhere}
-  .bubble>b:first-child{font-size:16px}
+  .bubble h3{margin:0 0 12px;font-size:16px}
+  .bubble p{margin:10px 0}
+  .bubble table{width:100%;border-collapse:collapse}
+  .bubble td{border:1px solid #d9dfe9;padding:6px 8px}
+  .bubble td:first-child{font-size:13px;width:29%}
+  .bubble footer{margin-top:8px;color:#4b596d;font-size:13px}
   .bubble i{font-size:13px;color:#4b596d;font-style:normal}
   .bubble s{color:#526077}
   .bubble a{color:#165a9a;font-weight:650;text-underline-offset:3px}
@@ -44,13 +49,14 @@ def stock_preview(sold=False):
     info.update(memory=labels.ram_label(info["memory_code"]), storage=labels.disk_label(info["storage_code"]),
                 city=SITES["rbx"][0], others=dc_label("gra"), detected="2026-11-21 23:04:05",
                 links=stockcard.order_links(**info["order"]))
-    message, _, keyboard = stockcard.render(info, sold_at="2026-11-21 23:10:12" if sold else None)
-    return message, keyboard
+    sold_at = "2026-11-21 23:10:12" if sold else ""
+    card, _, keyboard = stockcard.notice(info, sold_at=sold_at)
+    return card.render_rich(sold_at=sold_at)["html"], keyboard
 
 
 def bubble(message, keyboard):
     buttons = "".join(f'<div class="key">{html.escape(button["text"])}</div>' for row in keyboard for button in row)
-    return (f'<article class="message"><div class="bubble">{message.replace(chr(10), "<br>")}</div>'
+    return (f'<article class="message"><div class="bubble">{message}</div>'
             f'<div class="actions">{buttons}</div></article>')
 
 
@@ -58,9 +64,10 @@ def page(lang):
     with lang_scope(lang):
         orders = []
         for category in ("order", "paid", "delivered", "system"):
-            title, lines, link = notify.SAMPLES[category]
-            message, _ = notify.format_message(category, title, lines, link, card=notify.sample_telegram_card(category))
-            orders.append((message, []))
+            _, _, link = notify.SAMPLES[category]
+            card = notify.sample_telegram_card(category)
+            keyboard = [[{"text": T("查看 OVH 订单")}]] if link else []
+            orders.append((card.render_rich()["html"], keyboard))
         messages = [stock_preview(), *orders[:2], stock_preview(sold=True), *orders[2:]]
         title = "Telegram 频道通知预览" if lang == "zh" else "Telegram channel previews"
         subtitle = "StockHawk · 模拟数据" if lang == "zh" else "StockHawk · Sample data"

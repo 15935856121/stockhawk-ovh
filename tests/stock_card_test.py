@@ -51,6 +51,16 @@ def fake_post(url, json=None, timeout=None):
 
 
 notify.httpx.post = fake_post
+native_call = notify.tg_call
+
+
+def send_legacy(token, method, payload):
+    if method == "sendRichMessage":
+        return None, "Telegram HTTP 404 Not Found"
+    return native_call(token, method, payload)
+
+
+notify.tg_call = send_legacy
 EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
 info = {"name": "KS-LE-B <beta> & co", "cpu": "Intel Xeon-E 2274G", "memory_code": "ram-32g-ecc-2666", "storage_code": "softraid-2x4000sa",
         "dc": "rbx", "availability": "1H-low", "sym": "€", "price": 25.99, "setup": 0.0, "cny_price": "≈ ¥190.82", "mode": T("仅提醒"),
@@ -126,6 +136,48 @@ notify.httpx.post = lambda url, json=None, timeout=None: R({"ok": False, "descri
 errs = notify.send_card(1, info, ref="t:9", dedupe_key="d9")
 ok("Telegram error reported without the token", errs and TOKEN not in errs[0], errs)
 notify.httpx.post = fake_post
+
+# The native path sends selectable rich content and keeps the inline actions.
+def fake_rich(url, json=None, timeout=None):
+    method = url.rsplit("/", 1)[1]
+    calls.append((method, json))
+    return R({"ok": True, "result": {"message_id": next(mid), "rich_message": {"blocks": []}}})
+
+
+notify.tg_call = native_call
+notify.httpx.post = fake_rich
+calls.clear()
+errs = notify.send_card(2, {**info, "name": "KS-LE-B <beta> & co"}, ref="native:1", force=True)
+method, request = calls[0]
+rich = request["rich_message"]["html"]
+ok("native: one rich message with a selectable two-column table and no photo",
+   errs == [] and len(calls) == 1 and method == "sendRichMessage" and rich.startswith("<h3>补货 · KS-LE-B")
+   and "<table bordered compact>" in rich and "&lt;beta&gt; &amp; co" in rich and "<img" not in rich, rich)
+ok("native: the order buttons are still sent with the card", len(request["reply_markup"]["inline_keyboard"]) == 2)
+retained_id = notify._cards["native:1"]["mid"]
+calls.clear()
+errs = notify.mark_sold("native:1", ts=1795273800.0)
+method, request = calls[0]
+ok("native: a sellout edits the existing rich post and clears its inline buttons",
+   errs == [] and len(calls) == 1 and method == "editMessageText" and request["message_id"] == retained_id
+   and "已售罄" in request["rich_message"]["html"] and request["reply_markup"] == {"inline_keyboard": []})
+
+calls.clear()
+notify.send_test(2, "order")
+method, request = calls[0]
+ok("native: order card provides a separate OVH order button",
+   method == "sendRichMessage" and "已下单" in request["rich_message"]["html"]
+   and request["reply_markup"]["inline_keyboard"][0][0]["text"] == "查看 OVH 订单")
+
+calls.clear()
+def uncertain_rich(url, json=None, timeout=None):
+    calls.append(url.rsplit("/", 1)[1])
+    raise TimeoutError()
+
+
+notify.httpx.post = uncertain_rich
+errs = notify.send_test(2, "delivered")
+ok("native: a timeout is not replayed as a second post", errs and calls == ["sendRichMessage"])
 
 # ---- worker: card sent on match, edited when the plan's stock goes, new card on restock
 sent, sold = [], []

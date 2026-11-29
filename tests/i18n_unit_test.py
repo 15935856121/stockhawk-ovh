@@ -42,10 +42,10 @@ sent = []
 
 class R:
     status_code = 200
-    def json(self): return {}
+    def json(self): return {"ok": True, "result": {"message_id": 1}}
 
 
-notify.httpx.post = lambda url, json=None, timeout=None: sent.append(json["text"]) or R()
+notify.httpx.post = lambda url, json=None, timeout=None: sent.append(json["rich_message"]["html"]) or R()
 
 
 def set_langs(user_lang, notify_lang):

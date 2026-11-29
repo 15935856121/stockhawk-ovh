@@ -38,8 +38,10 @@ with SessionLocal() as db:
 SENT = []
 class R:
     def __init__(self, code=200): self.status_code = code
-    def json(self): return {}
+    def json(self): return {"ok": self.status_code == 200, "result": {"message_id": 1}}
 def fake_tg(url, json=None, timeout=None):
+    if url.endswith("/sendRichMessage"):
+        return R(404)
     SENT.append(("tg", json["text"])); return R()
 def fake_hook(url, payload, **k):
     SENT.append(("hook", payload)); return R()

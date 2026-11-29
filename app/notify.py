@@ -84,6 +84,25 @@ def tg_call(token: str, method: str, payload: dict) -> tuple[dict | None, str]:
         return None, f"Telegram: {type(e).__name__}"
 
 
+def _rich_rejected(error: str) -> bool:
+    return error.startswith(("Telegram HTTP 400 ", "Telegram HTTP 404 "))
+
+
+def _send_telegram(token, chat, card, text, keyboard=(), *, text_buttons=False):
+    payload = {"chat_id": chat, "rich_message": card.render_rich()}
+    if keyboard:
+        payload["reply_markup"] = {"inline_keyboard": keyboard}
+    result, error = tg_call(token, "sendRichMessage", payload)
+    if not _rich_rejected(error):
+        return result, error, True
+    # Definite rejection is safe to fall back from. A timeout could already have posted the card.
+    payload = {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    if keyboard and text_buttons:
+        payload["reply_markup"] = {"inline_keyboard": keyboard}
+    result, error = tg_call(token, "sendMessage", payload)
+    return result, error, False
+
+
 # ---------------------------------------------------------------- restock cards (send, then edit when sold out)
 _cards: dict[str, dict] = {}          # ref -> {"token", "chat", "mid", "info", "lang"}
 _pending: dict[str, threading.Event] = {}
@@ -129,20 +148,18 @@ def send_card(user_id: int, info: dict, *, ref: str, dedupe_key: str | None = No
                 info_l["others"] = ", ".join(dc_label(d) for d in info["others_codes"])
             if isinstance(info.get("order"), dict):   # buttons: labels in the notification language
                 info_l["links"] = stockcard.order_links(**info["order"])
-            tg, plain, kb = stockcard.render(info_l)
+            card, plain, kb = stockcard.notice(info_l)
             card_title = T("OVH 补货通知")
         errors = []
         if st["token"] and st["chat"]:
-            payload = {"chat_id": st["chat"], "text": tg, "parse_mode": "HTML", "disable_web_page_preview": True}
-            if kb:
-                payload["reply_markup"] = {"inline_keyboard": kb}
-            res, err = tg_call(st["token"], "sendMessage", payload)
+            with lang_scope(st["lang"]):
+                res, err, rich = _send_telegram(st["token"], st["chat"], card, card.render(), kb, text_buttons=True)
             if err:
                 errors.append(err)
             elif res.get("message_id"):
                 with _lock:
                     _cards[ref] = {"token": st["token"], "chat": st["chat"], "mid": res["message_id"], "info": info_l,
-                                   "lang": st["lang"], "user": user_id}
+                                   "lang": st["lang"], "user": user_id, "rich": rich}
                     while len(_cards) > CARD_KEEP:
                         _cards.pop(next(iter(_cards)))
         if st["hook"]:
@@ -176,11 +193,16 @@ def mark_sold(ref: str, ts: float | None = None, wait: float = 30.0) -> list[str
         _pending.pop(ref, None)
     if not c:
         return []
+    common = {"chat_id": c["chat"], "message_id": c["mid"], "reply_markup": {"inline_keyboard": []}}
     with lang_scope(c["lang"]):
-        tg, _plain, _kb = stockcard.render(c["info"], sold_at=_local(ts or time.time()))
-    _res, err = tg_call(c["token"], "editMessageText", {"chat_id": c["chat"], "message_id": c["mid"], "text": tg,
-                                                       "parse_mode": "HTML", "disable_web_page_preview": True,
-                                                       "reply_markup": {"inline_keyboard": []}})
+        sold_at = _local(ts or time.time())
+        card, _, _ = stockcard.notice(c["info"], sold_at=sold_at)
+        err = ""
+        if c.get("rich"):
+            _, err = tg_call(c["token"], "editMessageText", {**common, "rich_message": card.render_rich(sold_at=sold_at)})
+        if not c.get("rich") or _rich_rejected(err):
+            _, err = tg_call(c["token"], "editMessageText", {**common, "text": card.render(sold_at=sold_at),
+                                                             "parse_mode": "HTML", "disable_web_page_preview": True})
     if err:
         log.warning("notify card edit user=%s: %s", c.get("user"), err)
         return [err]
@@ -193,8 +215,12 @@ def format_message(category: str, title: str, lines: list[str], link: str | None
     head = T("【{0}】{1}", CATEGORIES.get(category, T("通知")), title)
     plain = "\n".join([head, *lines] + ([link] if link else []))
     card = card or TelegramCard(title, notes=tuple(lines))
-    label = T("查看 OVH 订单") if category in ("order", "paid", "delivered") else T("打开链接")
+    label = _link_label(category)
     return card.render(link=link, link_label=label), plain
+
+
+def _link_label(category):
+    return T("查看 OVH 订单") if category in ("order", "paid", "delivered") else T("打开链接")
 
 
 def send(user_id: int, event: str, text: str, data: dict | None = None, *, title: str = "",
@@ -220,22 +246,14 @@ def send(user_id: int, event: str, text: str, data: dict | None = None, *, title
     with lang_scope(lang):
         text, title = relang(text or "", lang), relang(title or "", lang)
         lines = [x for x in text.splitlines() if x.strip()]
+        card = card or TelegramCard(title or event, notes=tuple(lines))
         tg, plain = format_message(cat, title or event, lines, link, card=card)
         cat_name = CATEGORIES.get(cat)
-    if token and chat:
-        try:
-            r = httpx.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                           json={"chat_id": chat, "text": tg, "parse_mode": "HTML", "disable_web_page_preview": True},
-                           timeout=10)
-            if r.status_code != 200:
-                desc = ""
-                try:
-                    desc = r.json().get("description", "")
-                except Exception:
-                    pass
-                errors.append(f"Telegram HTTP {r.status_code} {desc[:160]}")
-        except Exception as e:
-            errors.append(f"Telegram: {type(e).__name__}")
+        if token and chat:
+            keyboard = [[{"text": _link_label(cat), "url": link}]] if link and link.startswith(("https://", "http://")) else []
+            _, error, _ = _send_telegram(token, chat, card, tg, keyboard)
+            if error:
+                errors.append(error)
     if hook:
         try:
             r = post_json(hook, {"event": event, "category": cat, "categoryName": cat_name, "lang": lang, "title": title or event,
