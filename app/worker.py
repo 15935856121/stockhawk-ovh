@@ -480,7 +480,10 @@ class TaskRunner:
                         continue
                     if p.get("restock_version") != feed.version:
                         p["restock_version"] = feed.version
-                        self.restock.observe(p, t.any_config, feed.data, feed.last_ok or now)
+                        try:
+                            self.restock.observe(p, t.any_config, feed.data, feed.last_ok or now)
+                        except Exception:
+                            log.exception("Could not observe restock history for task %s", self.task_id)
                     stock = E.live_stock(p["planCode"], p["obj"], feed.data)
                     for r in (stock if first else []):
                         stock_view.append({"plan": p["planCode"], "label": p["label"], "memory": r["memory"],
