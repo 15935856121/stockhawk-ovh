@@ -18,7 +18,7 @@ def ok(name, cond, extra=""):
 from app.db import SessionLocal, auto_migrate  # noqa: E402
 from app.models import Task, User, plan_price_cap, task_plans  # noqa: E402
 from app.security import hash_password  # noqa: E402
-from app import main  # noqa: E402
+from app import main, restock_history  # noqa: E402
 auto_migrate()
 PW = "Correct-Horse-9x!"
 with SessionLocal() as db:
@@ -83,6 +83,12 @@ async def run():
         ok("edit form gets the same items back", [p["dcs"] for p in fp] == [["gra", "rbx"], ["bhs"], [], ["gra"]])
     r = await c.get(f"/tasks/{tid}")
     ok("task detail lists every item with its datacenters", r.status_code == 200 and r.text.count('class="small wrap"') >= 4 and "Per model" in r.text)
+    restock_history._save(tid, [{"time": 1795900000, "model": "RISE-1 fixture", "plan": "24rise01-v2",
+                                "memory": "ram-32g-ecc-3200", "storage": "softraid-2x4000sa",
+                                "dc": "gra", "availability": "24H"}])
+    page = await c.get(f"/tasks/{tid}")
+    ok("persisted task history displays exact config, location and observed availability",
+       all(value in page.text for value in ("Restock history", "RISE-1 fixture", "France GRA", "Delivered within 24 hours")))
     # legacy form post (datacenters list, items without dcs) still works
     r = await c.post("/tasks/save", data={"csrf": tok, "endpoint": "ovh-eu", "subsidiary": "IE", "pay_mode": "dry", "datacenters": ["sbg", "gra"],
                                           "plans_json": json.dumps([{"planCode": "24sk202", "type": "eco"}])})

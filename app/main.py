@@ -41,6 +41,7 @@ from . import ovh_views as OV
 from . import service_details as SD
 from . import server_backup as SB
 from . import server_ip as SIP
+from . import restock_history as RH
 from . import support as SP
 from . import order_payments as OP
 from . import hardware_compare as HW
@@ -1181,7 +1182,7 @@ def task_detail(tid: int, request: Request, user: User = Depends(require_user), 
     orders = list(db.scalars(select(Order).where(Order.task_id == tid).order_by(Order.id.desc()).limit(50)))
     tg_ok, tg_why = tg_status(db, user.id) if t.notify_only else (True, "")
     return render(request, "task_detail.html", user, t=t, live=manager.state(tid), orders=orders, plans=nice_plans(t),
-                  TG_OK=tg_ok, TG_WHY=tg_why)
+                  restocks=RH.read(db, tid), restock_limit=RH.LIMIT, TG_OK=tg_ok, TG_WHY=tg_why)
 
 
 @app.post("/tasks/{tid}/start")
@@ -1240,6 +1241,7 @@ async def task_delete(tid: int, request: Request, user: User = Depends(require_u
     await form_csrf(request)
     t = _task_or_404(db, user, tid)
     await manager.stop(tid)
+    db.execute(delete(AppSetting).where(AppSetting.key == RH.key(tid)))
     db.delete(t)
     db.commit()
     audit(request, user.id, "task_delete", f"#{tid}")

@@ -271,13 +271,14 @@ def stock_available(status: str | None) -> bool:
     return isinstance(status, str) and STOCK_STATUS_RE.fullmatch(status) is not None
 
 
-def live_stock(plan: str, plan_obj: dict | None, data: list[dict]) -> list[dict]:
+def live_stock(plan: str, plan_obj: dict | None, data: list[dict], *, include_unavailable: bool = False) -> list[dict]:
     rows = []
     for e in data:
         if e.get("planCode") and e.get("planCode") != plan:
             continue
         dcs = [(d["datacenter"], d["availability"]) for d in e.get("datacenters") or []
-               if d.get("datacenter") and stock_available(d.get("availability"))]
+               if d.get("datacenter") and (stock_available(d.get("availability"))
+                                          or (include_unavailable and d.get("availability") == "unavailable"))]
         if not dcs:
             continue
         mem, sto = e.get("memory") or "", e.get("storage") or ""

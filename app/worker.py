@@ -26,6 +26,7 @@ from .fx import cny as fx_cny
 from .labels import bw_label, split_invoice
 from .notify import IMPORTANT, send as notify_send, send_card as notify_card, mark_sold as notify_sold
 from .poller import hub
+from .restock_history import Recorder
 from .security import dec
 from . import ovh_engine as E
 from .i18n import T, ljoin, set_lang, tr
@@ -121,6 +122,7 @@ class TaskRunner:
         self.bg: list[asyncio.Task] = []
         self.in_checkout = False
         self.after_checkout = False
+        self.restock = Recorder(task_id)
         self.state = {"polls": 0, "last_poll": None, "last_ms": 0, "in_stock": False, "phase": "starting",
                       "stock": [], "feed_error": None, "prebuilt": "-"}
 
@@ -217,6 +219,7 @@ class TaskRunner:
         for bg in getattr(self, "bg", []):
             bg.cancel()
         self.bg = []
+        await self.restock.flush()
 
     async def run(self):
         """Supervisor (run_autobuy.sh): a crash restarts the hunter after 10s, a config error (RuntimeError)
@@ -475,6 +478,9 @@ class TaskRunner:
                         if first:
                             errors.append(f"{p['planCode']}: {feed.error}")
                         continue
+                    if p.get("restock_version") != feed.version:
+                        p["restock_version"] = feed.version
+                        self.restock.observe(p, t.any_config, feed.data, feed.last_ok or now)
                     stock = E.live_stock(p["planCode"], p["obj"], feed.data)
                     for r in (stock if first else []):
                         stock_view.append({"plan": p["planCode"], "label": p["label"], "memory": r["memory"],

@@ -133,5 +133,27 @@ async def listing_check():
 
 
 asyncio.run(listing_check())
+
+
+async def restock_check():
+    from app import restock_history as history
+
+    recorder = history.Recorder(1)
+    plan = {"planCode": KSLE3["planCode"], "obj": KSLE3, "label": "KS-LE-3", "dcs": ["gra"], "blocked": "",
+            "memory": "ram-32g-ddr4-ecc-2666", "storage": "softraid-3x4000sa"}
+    saves = []
+    with patch.object(history, "_save", side_effect=lambda _, rows: saves.extend(rows)):
+        for time, status in enumerate(("1H-low", "unavailable", "unknown", "24H", "1H-low"), 1):
+            report = {**AVAIL[0], "datacenters": [
+                {"datacenter": "fra", "availability": status}, {"datacenter": "gra", "availability": status},
+            ]}
+            recorder.observe(plan, True, [report, AVAIL[1]], time)
+        await recorder.flush()
+        check("restock: observed unavailable to available once for the selected orderable config and DC",
+              len(saves) == 1 and saves[0]["time"] == 4 and saves[0]["dc"] == "gra"
+              and saves[0]["availability"] == "24H" and saves[0]["memory"] == plan["memory"], saves)
+
+
+asyncio.run(restock_check())
 print("\nALL PASS" if not FAILS else f"\n{len(FAILS)} FAILED: {FAILS}")
 sys.exit(1 if FAILS else 0)

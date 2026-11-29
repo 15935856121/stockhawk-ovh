@@ -48,6 +48,21 @@
   <div class="tablewrap"><table class="t"><thead><tr><th>{{ _("型号") }}</th><th>{{ _("内存") }}</th><th>{{ _("硬盘") }}</th><th>{{ _("有货机房") }}</th></tr></thead><tbody id="stock"><tr><td colspan="4" class="empty">{{ _("等待数据…") }}</td></tr></tbody></table></div>
 </div>
 <div class="card">
+  <details id="restocks">
+    <summary><strong>{{ _("补货历史") }}</strong>{% if restocks %} <span class="muted">· {{ restocks[0].time|lt }}</span>{% endif %}</summary>
+    <p class="muted small">{{ _("记录所选配置和机房从无货转为有货的时间，最多保留最近 {0} 条。", restock_limit) }}</p>
+    {% if restocks %}
+      <div class="tablewrap"><table class="t">
+        <thead><tr><th>{{ _("检测时间") }}</th><th>{{ _("型号") }}</th><th>{{ _("配置") }}</th><th>{{ _("机房") }}</th><th>{{ _("库存") }}</th></tr></thead>
+        <tbody>{% for item in restocks %}<tr>
+          <td class="mono small">{{ item.time|lt }}</td><td><b>{{ item.model }}</b> <code class="pc">{{ item.plan }}</code></td>
+          <td>{{ item.ram }} · {{ item.disk }}</td><td>{{ item.datacenter }}</td><td>{{ item.status }}</td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+    {% else %}<p class="muted small">{{ _("暂无检测到的补货记录。") }}</p>{% endif %}
+  </details>
+</div>
+<div class="card">
   <div class="row between">
     <h2>{{ ic("file-text") }} {{ _("实时日志") }} <span id="livepoll" class="livepoll off">{{ _("连接中…") }}</span></h2>
     <div class="log-tools">
