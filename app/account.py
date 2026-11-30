@@ -379,7 +379,7 @@ def _parse_iso_dt(val) -> dt.datetime | None:
 
 def fetch_server_detail(c, name: str) -> dict:
     path = _owned_server_path(c, name)
-    server = fetch_server(c, name, include_install=True)
+    server = fetch_server(c, name, include_hardware=True, include_install=True)
     boots = []
     current_boot = None
     for bid in (_soft(c, path + "/boot", []) or [])[:20]:
@@ -521,7 +521,7 @@ def fetch_servers(c, pool) -> dict:
     def one(n):
         try:
             with lang_scope(lang):
-                return fetch_server(c, n)
+                return fetch_server(c, n, include_hardware=True)
         except Denied:
             raise
         except Exception as e:
@@ -591,7 +591,7 @@ def fetch_account(endpoint: str, creds: tuple[str, str, str]) -> dict:
 # ---------------------------------------------------------------- background cache
 class AccountCache:
     def __init__(self):
-        self.s: dict[tuple[int, str], dict] = {}
+        self.s: dict[tuple[int, str, str], dict] = {}
 
     def server_directory(self, user_id: int, endpoint: str) -> list[dict] | None:
         for (uid, ep, _), cached in self.s.items():
@@ -605,24 +605,32 @@ class AccountCache:
     def get(self, user_id: int, endpoint: str, creds, refresh: bool = False) -> dict:
         """Return the cached entry immediately; start a background fetch when missing, stale or refreshed."""
         key = (user_id, endpoint, get_lang())   # cached text is rendered in the reader's language
-        e = self.s.setdefault(key, {"data": None, "ts": 0.0, "task": None, "started": 0.0})
+        e = self.s.setdefault(key, {"data": None, "ts": 0.0, "task": None, "started": 0.0, "billing": {}})
         now = time.time()
         running = e["task"] is not None and not e["task"].done()
         stale = now - e["ts"] > CACHE_TTL
         if not running and (e["data"] is None or stale or (refresh and now - e["started"] > MIN_REFRESH_GAP)):
             e["started"] = now
-            e["task"] = asyncio.create_task(self._fetch(key, endpoint, creds))
+            e["task"] = asyncio.create_task(self._fetch(e, endpoint, creds))
             running = True
-        return {"endpoint": endpoint, "loading": running, "data": e["data"],
+        return {"endpoint": endpoint, "loading": running, "data": e["data"], "billing": e["billing"],
                 "fetchedAt": e["ts"] or None, "age": int(now - e["ts"]) if e["ts"] else None}
 
-    async def _fetch(self, key, endpoint, creds):
+    async def _fetch(self, e, endpoint, creds):
         try:
             data = await asyncio.to_thread(fetch_account, endpoint, creds)
         except Exception as ex:  # never let a fetch kill the cache entry
             data = {"endpoint": endpoint, "errors": {"me": f"{type(ex).__name__}: {ex}"}, "denied": []}
-        e = self.s[key]
         e["data"], e["ts"] = data, time.time()
+        rows = (data.get("servers") or {}).get("rows") or []
+        if rows:
+            from .hardware_compare import billing_inventory
+            try:
+                e["billing"] = await asyncio.to_thread(billing_inventory, endpoint, creds, rows, e["billing"])
+            except Exception:
+                log.exception("could not read billing configurations for %s", endpoint)
+        else:
+            e["billing"] = {}
 
     def drop_user(self, user_id: int) -> None:
         for k in [k for k in self.s if k[0] == user_id]:

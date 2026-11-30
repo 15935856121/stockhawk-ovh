@@ -27,7 +27,7 @@
       {{ comparison_cell(_("订购规格"), row.purchased) }}
       {{ comparison_cell(_("OVH 硬件记录"), row.registered) }}
       {{ comparison_cell(_("上机实测"), row.actual) }}
-      <td><span class="comparison-mobile-label" aria-hidden="true">{{ _("对比结果") }}</span><span><span class="tag {{ tone[row.state] }}">{{ row.state_label }}</span></span></td>
+      <td><span class="comparison-mobile-label" aria-hidden="true">{{ _("对比结果") }}</span><span><span class="tag {{ tone[row.state] }}">{{ row.state_label }}</span>{% if row.gain %} <span class="muted small">{{ row.gain }}</span>{% endif %}</span></td>
     </tr>{% endfor %}</tbody>
   </table></div>
   {% if measurement %}<p class="muted small">{{ _("实测时间") }} {{ ovh_time(measurement.captured_at) }}</p>{% endif %}
@@ -50,19 +50,21 @@
 </section>
 
 <section class="card">
-  <h2>{{ _("录入上机实测") }}</h2>
-  <p class="muted">{{ _("在这台独服运行采集脚本，将输出的 JSON 粘贴到下方。脚本只读取系统信息。") }}</p>
-  <a class="btn" href="/static/server-probe.py" download>{{ _("下载硬件采集脚本") }}</a>
-  <form method="post" class="server-measurement-form" action="{{ request.url_for('save_server_measurement', endpoint=endpoint, name=server.name) }}">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label for="measurement-json">{{ _("实测 JSON") }}</label>
-    <textarea id="measurement-json" class="mono" name="measurement" rows="6" maxlength="24000" required spellcheck="false"></textarea>
-    <div class="grid3">
-      <label>{{ _("实测上行（Mbps，可选）") }}<input name="upload_mbps" type="number" min="0" max="1000000" step="any"></label>
-      <label>{{ _("实测下行（Mbps，可选）") }}<input name="download_mbps" type="number" min="0" max="1000000" step="any"></label>
-      <label>{{ _("测速节点（可选）") }}<input name="test_peer" maxlength="120" autocomplete="off"></label>
-    </div>
-    <button class="primary">{{ _("保存实测") }}</button>
-  </form>
+  <details>
+    <summary>{{ _("录入上机实测（可选）") }}</summary>
+    <p class="muted">{{ _("在这台独服运行采集脚本，将输出的 JSON 粘贴到下方。脚本只读取系统信息。") }}</p>
+    <a class="btn" href="/static/server-probe.py" download>{{ _("下载硬件采集脚本") }}</a>
+    <form method="post" class="server-measurement-form" action="{{ request.url_for('save_server_measurement', endpoint=endpoint, name=server.name) }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="measurement-json">{{ _("实测 JSON") }}</label>
+      <textarea id="measurement-json" class="mono" name="measurement" rows="6" maxlength="24000" required spellcheck="false"></textarea>
+      <div class="grid3">
+        <label>{{ _("实测上行（Mbps，可选）") }}<input name="upload_mbps" type="number" min="0" max="1000000" step="any"></label>
+        <label>{{ _("实测下行（Mbps，可选）") }}<input name="download_mbps" type="number" min="0" max="1000000" step="any"></label>
+        <label>{{ _("测速节点（可选）") }}<input name="test_peer" maxlength="120" autocomplete="off"></label>
+      </div>
+      <button class="primary">{{ _("保存实测") }}</button>
+    </form>
+  </details>
 </section>
 {% endblock %}

@@ -7,7 +7,9 @@ import ipaddress
 import json
 import math
 import re
+import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, IPvAnyAddress, ValidationError
@@ -15,6 +17,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import account as A
+from . import ovh_engine as E
 from . import specs as S
 from .i18n import T, TDict
 from .models import AppSetting, Order
@@ -31,6 +34,7 @@ CPU_MODEL = re.compile(r"\b(?:xeon|epyc|ryzen|core\s+i[3579])\b", re.I)
 DiskRank = {"nvme": 3, "ssd": 2, "sas": 0, "sata": 0, "sa": 0, "hdd": 0}
 MeasureInt = Annotated[int, Field(strict=True, gt=0, le=10**16)]
 Rate = Annotated[FiniteFloat, Field(ge=0, le=1_000_000)]
+BILLING_TTL = 3600
 
 
 class BadMeasurement(ValueError):
@@ -119,6 +123,31 @@ def purchased_spec(c, server, order=None):
         options = A._soft(c, path + "/options", []) or []
         return parse_purchased_spec(service, options)
     return {**_spec(), "plan": "", "source": ""}
+
+
+def _billing_key(server):
+    return server["name"], server.get("serviceId"), server.get("ip")
+
+
+def billing_inventory(endpoint, creds, servers, cached):
+    """Refresh subscription specifications after the core inventory is visible."""
+    now = time.time()
+    existing, pending = {}, []
+    for server in servers:
+        if not server.get("serviceId") or not has_hardware(server.get("hardware") or {}):
+            continue
+        key = _billing_key(server)
+        hit = cached.get(key)
+        if hit and now - hit["at"] < (BILLING_TTL if hit["spec"]["source"] else A.CACHE_TTL):
+            existing[key] = hit
+        else:
+            pending.append(server)
+    if pending:
+        client = E.make_client(endpoint, *creds, timeout=(4, 10))
+        with ThreadPoolExecutor(max_workers=A.WORKERS) as pool:
+            for server, spec in zip(pending, pool.map(lambda srv: purchased_spec(client, srv), pending)):
+                existing[_billing_key(server)] = {"at": time.time(), "spec": spec}
+    return existing
 
 
 def has_hardware(spec):
@@ -272,7 +301,29 @@ def read_measurement(db, user_id, endpoint, name, ip=None):
     return record if ip is None or record.get("ip") == ip else {}
 
 
-def comparison_summaries(db, user_id, endpoint, rows):
+def comparison_summary(ordered, observed, measured=False):
+    result, states = compare(ordered, observed, measured)
+    return {"result": result, "label": RESULTS[result],
+            "upgrades": [FIELDS[field] for field, state in states.items() if state == "upgrade"]}
+
+
+def field_gain(ordered, observed, field, state):
+    if state != "upgrade":
+        return ""
+    if field == "ram":
+        return f"+{(observed['ramGb'] / ordered['ramGb'] - 1) * 100:g}%"
+    if field == "cpu":
+        return f"+{observed['cpu']['cores'] - ordered['cpu']['cores']}C"
+    expected, actual = _disk_units(ordered["disks"]), _disk_units(observed["disks"])
+    before, after = sum(gb for _, gb in expected), sum(gb for _, gb in actual)
+    if after > before * 1.05:
+        return f"+{(after / before - 1) * 100:.0f}%"
+    if min(rank for rank, _ in actual) > min(rank for rank, _ in expected):
+        return T("介质升级")
+    return ""
+
+
+def comparison_summaries(db, user_id, endpoint, rows, billing=None):
     keys = {measurement_key(user_id, endpoint, row["name"]): row for row in rows if row.get("ip")}
     if not keys:
         return {}
@@ -283,8 +334,10 @@ def comparison_summaries(db, user_id, endpoint, rows):
         if record.get("ip") != row.get("ip"):
             continue
         result = record.get("result", "unknown")
-        summaries[row["name"]] = {"result": result, "label": RESULTS.get(result, RESULTS["unknown"])}
-    remaining = {row["name"]: row["ip"] for row in keys.values() if row["name"] not in summaries}
+        states = record.get("states") or {}
+        summaries[row["name"]] = {"result": result, "label": RESULTS.get(result, RESULTS["unknown"]),
+                                  "upgrades": [FIELDS[field] for field in FIELDS if states.get(field) == "upgrade"]}
+    remaining = {row["name"]: row for row in keys.values() if row["name"] not in summaries}
     if not remaining:
         return summaries
     orders = db.scalars(select(Order).where(Order.user_id == user_id, Order.endpoint == endpoint, Order.kind == "order",
@@ -294,18 +347,25 @@ def comparison_summaries(db, user_id, endpoint, rows):
             continue
         record = _json_object(order.spec_json)
         original = record.get("official") or {}
-        if (record.get("ip") == remaining[order.server_name] and record.get("linkedBy") in ("订单明细", "Order details")
+        row = remaining[order.server_name]
+        if (record.get("ip") == row["ip"] and record.get("linkedBy") in ("订单明细", "Order details")
                 and not original.get("note")):
-            result, _ = compare(original, record.get("actual"))
-            if result == "reported_upgrade":
-                summaries[order.server_name] = {"result": result, "label": RESULTS[result]}
+            current = row.get("hardware") or {}
+            report = comparison_summary(original, current if has_hardware(current) else record.get("actual"))
+            if report["result"] != "unknown":
+                summaries[order.server_name] = report
+    for name, row in remaining.items():
+        if name not in summaries and (hit := (billing or {}).get(_billing_key(row))):
+            report = comparison_summary(hit["spec"], row.get("hardware"))
+            if report["result"] != "unknown":
+                summaries[name] = report
     return summaries
 
 
 def save_measurement(db, user_id, endpoint, name, sample, baseline):
     key = measurement_key(user_id, endpoint, name)
-    result, _ = compare(baseline, sample["hardware"], measured=True)
-    record = json.dumps({**sample, "result": result}, ensure_ascii=False)
+    result, states = compare(baseline, sample["hardware"], measured=True)
+    record = json.dumps({**sample, "result": result, "states": states}, ensure_ascii=False)
     for _ in range(3):
         row = db.get(AppSetting, key)
         if row:

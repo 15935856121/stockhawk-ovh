@@ -50,7 +50,8 @@
     const left = daysTo(s.expiration);
     const soon = left != null && left <= 15;
     const isErr = s.state !== "ok" || (s.serviceStatus && s.serviceStatus !== "ok") || (left != null && left < 0);
-    const upgraded = ["upgrade", "reported_upgrade"].includes(s.comparison?.result);
+    const changes = s.comparison?.upgrades || [];
+    const upgraded = changes.length > 0 || ["upgrade", "reported_upgrade"].includes(s.comparison?.result);
     const sstate = [s.state === "ok" && !isErr ? "ok" : "err", soon ? "soon" : "", upgraded ? "upgrade" : ""].filter(Boolean).join(" ");
     const exp = s.expiration ? `${fmtDate(s.expiration)}${left != null && left >= 0 && left <= 15 ? ` <span class="tag amber">${left} ${T('天后')}</span>` : ""}${left != null && left < 0 ? ` <span class="tag red">${T('已过期')}</span>` : ""}` : "-";
     const cpu = s.cpu ? `${esc(s.cpu)}${s.cores ? ` <span class="muted">· ${s.cores}C${s.threads ? "/" + s.threads + "T" : ""}</span>` : ""}` : "-";
@@ -70,7 +71,8 @@
       <div class="srv-meta">${s.dcLabel ? `<span>${ICON("environment")}${esc(s.dcLabel)} <span class="mono muted">${esc(s.datacenter)}</span></span>` : ""}
         ${s.model || s.commercialRange ? `<span>${ICON("cloud-server")}${esc(s.model || s.commercialRange)}</span>` : ""}
         ${s.os ? `<span>${ICON("desktop")}<span class="mono">${esc(s.os)}</span></span>` : ""}
-        ${s.comparison ? tag(s.comparison.result === "upgrade" ? "green" : (upgraded ? "amber" : "gray"), s.comparison.label) : ""}</div>
+        ${s.comparison ? tag(s.comparison.result === "upgrade" ? "green" : (upgraded ? "amber" : "gray"), s.comparison.label) : ""}
+        ${changes.length ? `<small class="muted">${esc(T('升级项 {0}', changes.join(" · ")))}</small>` : ""}</div>
       <dl class="srv-kv">
         <dt>CPU</dt><dd>${cpu}</dd>
         <dt>${T('内存')}</dt><dd>${esc(s.ram || "-")}</dd>
@@ -225,7 +227,7 @@
       timer = setTimeout(load, 5000); return;
     }
     for (const e of res.endpoints) {
-      const revision = `${e.fetchedAt}:${(e.data?.servers?.rows || []).map(s => [s.alias, s.comparison?.result].join(":")).join(",")}`;
+      const revision = `${e.fetchedAt}:${(e.data?.servers?.rows || []).map(s => [s.alias, s.comparison?.result, ...(s.comparison?.upgrades || [])].join(":")).join(",")}`;
       if (e.data && revision !== lastData[e.endpoint]) { render(e); lastData[e.endpoint] = revision; }
     }
     searchServers();

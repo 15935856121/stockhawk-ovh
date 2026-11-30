@@ -362,6 +362,14 @@ def test_view_routes():
               and FakeViews.writes[-1] == ("/ip/203.0.113.18%2F32/reverse",
                                           {"ipReverse": "203.0.113.18", "reverse": "new.example.test"}),
               "web: rDNS uses the provider's exact allocated block and preserves server context")
+        page = client.get(server + "/comparison")
+        check(page.status_code == 200 and "current service billing record" in page.text and "Switch dedicated server" in page.text,
+              "web: dedicated hardware comparison uses the billed options and retains server navigation")
+        check("+781%" in page.text and "Record measurements (optional)" in page.text,
+              "web: configuration page highlights how much storage changed without requiring a sample")
+        directory = client.get("/servers", follow_redirects=False)
+        check(directory.status_code == 303 and directory.headers["location"].endswith(server + "/comparison"),
+              "web: configuration entry opens the first owned server immediately")
         renewal = client.get(server + "/renewal")
         check(renewal.status_code == 200 and "23.00 EUR" in renewal.text,
               "web: dedicated renewal adds the billed options to the base price")
@@ -372,9 +380,6 @@ def test_view_routes():
               "web: a server-local alias appears in the owned directory")
         check(client.post("/servers/ovh-eu/unowned.example.test/alias", data={"csrf": token, "alias": "other"},
                           headers=headers).status_code == 404, "web: aliases require an owned server")
-        page = client.get(server + "/comparison")
-        check(page.status_code == 200 and "current service billing record" in page.text and "Switch dedicated server" in page.text,
-              "web: dedicated hardware comparison uses the billed options and retains server navigation")
         payload = {"captured_at": dt.datetime.now(dt.timezone.utc).isoformat(), "addresses": ["203.0.113.19"], "ram_bytes": 64 * 2**30,
                    "cpu": {"model": "Intel Xeon E-2386G", "cores": 6, "threads": 12},
                    "disks": [{"kind": "nvme", "bytes": 512110190592}] * 2}
@@ -537,6 +542,7 @@ with patch.object(service_fake, "get", return_value={"billing": {"renew": {"capa
 # cache: immediate return, background fetch, TTL, refresh gap
 async def cache_test():
     F.mode, F.delay = "ok", 0.05
+    service_calls_before = F.calls.count("/services/8802")
     c = A.AccountCache()
     first = c.get(1, "ovh-eu", CREDS)
     check(first["loading"] and first["data"] is None, "cache: first call returns at once with loading")
@@ -545,6 +551,9 @@ async def cache_test():
         await asyncio.sleep(0.05)
     e = c.get(1, "ovh-eu", CREDS)
     check(e["data"]["orders"]["total"] == 9 and not e["loading"], f"cache: data after {time.time() - t0:.2f}s")
+    service_calls = F.calls.count("/services/8802")
+    check(service_calls == service_calls_before + 1 and any(hit["spec"]["source"] == "billing" for hit in e["billing"].values()),
+          "cache: inventory automatically reads account billing data for owned servers")
     n = len(F.calls)
     check(not c.get(1, "ovh-eu", CREDS, refresh=True)["loading"], "cache: refresh within gap is ignored")
     c.s[next(k for k in c.s if k[:2] == (1, "ovh-eu"))]["started"] -= A.MIN_REFRESH_GAP + 1
@@ -552,6 +561,7 @@ async def cache_test():
     while c.get(1, "ovh-eu", CREDS)["loading"]:
         await asyncio.sleep(0.05)
     check(len(F.calls) > n, "cache: refresh re-fetched")
+    check(F.calls.count("/services/8802") == service_calls, "cache: overview refresh reuses recent account billing specifications")
     c.s[next(k for k in c.s if k[:2] == (1, "ovh-eu"))]["ts"] -= A.CACHE_TTL + 1
     check(c.get(1, "ovh-eu", CREDS)["loading"], "cache: stale after TTL")
     c.drop_user(1)

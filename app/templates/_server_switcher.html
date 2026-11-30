@@ -1,6 +1,9 @@
+{% from "_macros.html" import ic %}
 {% macro server_switcher(endpoint, name, suffix='') %}
 <details class="server-switcher" data-server-switcher data-endpoint="{{ endpoint }}" data-server="{{ name }}" data-suffix="{{ suffix }}">
-  <summary class="btn">{{ _("切换独服") }}</summary>
+  <summary class="btn" aria-label="{{ _('切换独服') }}">
+    {{ ic("swap") }} <span class="mono wrap" data-private>{{ name }}</span> {{ ic("down") }}
+  </summary>
   <div class="server-switcher-body">
     <label for="server-switch-search">{{ _("查找服务器") }}</label>
     <input id="server-switch-search" type="search" autocomplete="off" placeholder="{{ _('查找服务器名、IP、型号或机房…') }}">

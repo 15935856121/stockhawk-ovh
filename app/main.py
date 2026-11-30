@@ -1472,10 +1472,11 @@ async def api_account(request: Request, refresh: int = 0, user: User = Depends(r
         if not creds or not all(creds):
             continue
         entry = A.cache.get(user.id, ep, creds, refresh=bool(refresh) and limiter.check(f"ar:{user.id}:{ep}", 10, 600))
+        billing = entry.pop("billing", {})
         data = entry["data"] or {}
         servers = data.get("servers")
         if servers and servers["rows"]:
-            summaries = HW.comparison_summaries(db, user.id, ep, servers["rows"])
+            summaries = HW.comparison_summaries(db, user.id, ep, servers["rows"], billing)
             aliases = SA.read(db, user.id, ep, [row["name"] for row in servers["rows"]])
             if summaries or aliases:
                 rows = [{**row, "comparison": summaries.get(row["name"]), "alias": aliases.get(row["name"], "")}
@@ -1675,8 +1676,7 @@ async def support_action(endpoint: str, ticket_id: int, request: Request, user: 
 
 
 # ---------------------------------------------------------------- dedicated servers
-@app.get("/api/server-directory")
-async def api_server_directory(user: User = Depends(require_user), db: Session = Depends(get_db)):
+async def _server_directory_rows(user, db):
     if not limiter.check(f"server_directory:{user.id}", 20, 60):
         raise HTTPException(429, T("请求过于频繁"))
     endpoints, _ = account_ctx(db, user)
@@ -1694,6 +1694,21 @@ async def api_server_directory(user: User = Depends(require_user), db: Session =
 
     data = await asyncio.gather(*(entries(endpoint) for endpoint in endpoints))
     return {"rows": [row for rows, _ in data for row in rows], "failed": [endpoint for _, endpoint in data if endpoint]}
+
+
+@app.get("/api/server-directory")
+async def api_server_directory(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    return await _server_directory_rows(user, db)
+
+
+@app.get("/servers")
+async def servers_open(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    directory = await _server_directory_rows(user, db)
+    if directory["rows"]:
+        selected = directory["rows"][0]
+        return redirect(str(request.url_for("server_comparison", endpoint=selected["endpoint"], name=selected["name"])))
+    flash(request, T("暂时无法读取服务器清单。") if directory["failed"] else T("暂无可查询的独服。"), "err")
+    return redirect("/#myservers")
 
 
 def _server_client(user: User, endpoint: str, name: str):
@@ -2007,6 +2022,11 @@ async def server_detail(endpoint: str, name: str, request: Request, user: User =
             view["server"]["alias"] = SA.read(sdb, user.id, endpoint, [name]).get(name, "")
     except Exception:
         local_order = None
+    if not comparison and HW.has_hardware(view["server"].get("hardware") or {}):
+        purchased = await asyncio.to_thread(HW.purchased_spec, c, view["server"])
+        report = HW.comparison_summary(purchased, view["server"]["hardware"])
+        if report["result"] != "unknown":
+            comparison = report
     return render(request, "server_detail.html", user, endpoint=endpoint, local_order=local_order,
                   comparison=comparison, **view)
 
@@ -2050,7 +2070,8 @@ async def server_comparison(endpoint: str, name: str, request: Request, user: Us
     result, states = HW.compare(purchased, observed, measured)
     rows = [{"label": HW.FIELDS[field], "purchased": HW.format_field(purchased, field),
              "registered": HW.format_field(server["hardware"], field), "actual": HW.format_field(actual, field),
-             "state": states[field], "state_label": HW.ROW_STATES[states[field]]} for field in HW.FIELDS]
+             "state": states[field], "state_label": HW.ROW_STATES[states[field]],
+             "gain": HW.field_gain(purchased, observed, field, states[field])} for field in HW.FIELDS]
     return render(request, "server_comparison.html", user, endpoint=endpoint, server=server, order=order,
                   purchased=purchased, measurement=measurement, measured=measured, rows=rows, result=result,
                   label=HW.RESULTS[result], network_rows=HW.network_rows(server, measurement))

@@ -50,6 +50,19 @@ class HardwareCompareTest(unittest.TestCase):
         measured_same = {"disks": [disk(2, 450.098, 3), disk(2, 4000.787, 0)]}
         self.assertEqual(H.compare(purchased, measured_same, True)[1]["disk"], "same")
 
+    def test_inventory_can_compare_a_server_without_a_local_order(self):
+        row = {"name": "imported.fixture", "ip": "203.0.113.18", "serviceId": 8802,
+               "hardware": {"ramGb": 64, "disks": [disk(2, 512, 3)]}}
+        billed = {"ramGb": 32, "disks": [disk(2, 512, 2)]}
+        seen = {("imported.fixture", 8802, "203.0.113.18"): {"spec": billed}}
+        with SessionLocal() as db:
+            report = H.comparison_summaries(db, 1, "ovh-eu", [row], seen).get(row["name"])
+            self.assertEqual(report["result"], "reported_upgrade")
+            self.assertEqual(len(report["upgrades"]), 2)
+            self.assertEqual(H.comparison_summaries(db, 1, "ovh-eu", [{**row, "ip": "203.0.113.19"}], seen), {})
+        self.assertEqual(H.field_gain(billed, row["hardware"], "ram", "upgrade"), "+100%")
+        self.assertEqual(H.field_gain(billed, row["hardware"], "disk", "upgrade"), H.T("介质升级"))
+
     def test_cpu_model_change_is_not_inferred_to_be_faster(self):
         purchased = {"cpu": {"model": "Intel Xeon E3-1245 v5", "cores": 4}}
         actual = {"cpu": {"model": "Intel(R) Xeon(R) CPU E3-1245 v6 @ 3.70GHz", "cores": 4}}

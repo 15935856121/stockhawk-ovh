@@ -96,7 +96,7 @@
 
 <div class="card" id="myservers">
   <div class="row between"><h2>{{ ic("cloud-server") }} {{ _("我的服务器") }}</h2>
-  {% if account_eps %}<div class="row"><span class="muted small" id="acctAge"></span><a class="btn sm ghost" href="/ovh">{{ ic("user") }} {{ _("账户概览") }}</a><button class="sm" id="acctRefresh" type="button">{{ ic("reload") }} {{ _("刷新") }}</button></div>{% endif %}</div>
+  {% if account_eps %}<div class="row"><span class="muted small" id="acctAge"></span><a class="btn sm" href="/servers">{{ ic("hdd") }} {{ _("查询独服配置") }}</a><a class="btn sm ghost" href="/ovh">{{ ic("user") }} {{ _("账户概览") }}</a><button class="sm" id="acctRefresh" type="button">{{ ic("reload") }} {{ _("刷新") }}</button></div>{% endif %}</div>
   {% if account_eps %}
   <div class="filterbar server-search">
     <div class="pillbar" id="srvFilterPills">
@@ -162,6 +162,6 @@ refresh(); widget(); setInterval(refresh, 5000); setInterval(widget, 10000);
 {% if account_eps %}<script nonce="{{ csp_nonce }}">
 window.ACCT = {appOrders: {}, guide: {{ guide|tojson }}, tz: {{ TZNAME|tojson }}, want: ["servers"]};
 </script>
-<script nonce="{{ csp_nonce }}" src="/static/account.js?v=15"></script>{% endif %}
+<script nonce="{{ csp_nonce }}" src="/static/account.js?v=16"></script>{% endif %}
 <script nonce="{{ csp_nonce }}" src="/static/dcmap.js?v=2"></script>
 {% endblock %}

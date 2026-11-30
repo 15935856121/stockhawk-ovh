@@ -79,5 +79,5 @@
 <script nonce="{{ csp_nonce }}">
 window.ACCT = {appOrders: {{ app_orders|tojson }}, guide: {{ guide|tojson }}, tz: {{ TZNAME|tojson }}, want: ["orders"]};
 </script>
-<script nonce="{{ csp_nonce }}" src="/static/account.js?v=15" defer></script>
+<script nonce="{{ csp_nonce }}" src="/static/account.js?v=16" defer></script>
 {% endif %}{% endblock %}
