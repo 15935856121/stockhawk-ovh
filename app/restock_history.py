@@ -7,11 +7,12 @@ import time
 from statistics import median
 from uuid import uuid4
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.sqlite import insert
 
 from . import ovh_engine as E
 from .db import SessionLocal
-from .models import AppSetting, Task
+from .models import AppSetting, RestockEpisode, Task
 from .stockcard import AV_TEXT
 
 LIMIT = 200
@@ -23,33 +24,58 @@ def key(task_id):
     return f"restock_history:{task_id}"
 
 
-def _read(row):
-    try:
-        history = json.loads(row.value) if row else []
-        return history if isinstance(history, list) else []
-    except (TypeError, ValueError):
-        return []
+def _values(task_id, item, ident):
+    return {"id": ident, "task_id": task_id, "plan_code": item["plan"], "model_label": item["model"],
+            "memory": item["memory"], "storage": item["storage"], "dc": item["dc"],
+            "availability": item["availability"], "peak_level": item.get("peak") or item["availability"],
+            "opened_at": float(item["time"]), "closed_at": item.get("closed_at"),
+            "duration_sec": item.get("duration_sec"), "closed_reason": item.get("closed_reason", "")}
+
+
+def _record(row):
+    return {"id": row.id, "time": row.opened_at, "plan": row.plan_code, "model": row.model_label,
+            "memory": row.memory, "storage": row.storage, "dc": row.dc, "availability": row.availability,
+            "peak": row.peak_level, "closed_at": row.closed_at, "duration_sec": row.duration_sec,
+            "closed_reason": row.closed_reason}
+
+
+def migrate_legacy(db):
+    entries = list(db.scalars(select(AppSetting).where(AppSetting.key.startswith("restock_history:"))))
+    for entry in entries:
+        try:
+            task_id = int(entry.key.split(":", 1)[1])
+            history = json.loads(entry.value)
+            if not isinstance(history, list) or not db.get(Task, task_id):
+                continue
+            rows = []
+            for i, item in enumerate(history):
+                if "id" not in item and item.get("closed_at") is None:
+                    item = {**item, "closed_reason": "legacy"}
+                rows.append(_values(task_id, item, item.get("id") or f"legacy:{i}"))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            log.warning("Could not migrate legacy restock history %s", entry.key)
+            continue
+        if rows:
+            statement = insert(RestockEpisode).on_conflict_do_nothing(index_elements=["id", "task_id"])
+            db.execute(statement, rows)
+        db.delete(entry)
 
 
 def read(db, task_id):
-    records = _read(db.get(AppSetting, key(task_id)))
-    return [{**item, "datacenter": E.dc_label(item["dc"]),
-             "ram": E.short_ram(item["memory"]), "disk": E.short_disk(item["storage"]),
-             "status": AV_TEXT.get(item["availability"], item["availability"]),
-             "peak_status": AV_TEXT.get(item.get("peak"), item.get("peak"))} for item in reversed(records)]
+    entries = db.scalars(select(RestockEpisode).where(RestockEpisode.task_id == task_id)
+                         .order_by(RestockEpisode.opened_at.desc(), RestockEpisode.id.desc()).limit(LIMIT))
+    return [{**_record(row), "datacenter": E.dc_label(row.dc), "ram": E.short_ram(row.memory),
+             "disk": E.short_disk(row.storage), "status": AV_TEXT.get(row.availability, row.availability),
+             "peak_status": AV_TEXT.get(row.peak_level, row.peak_level)} for row in entries]
 
 
 def latest_times(db, task_ids):
-    ids_by_key = {key(task_id): task_id for task_id in task_ids}
-    latest = {}
-    for row in db.scalars(select(AppSetting).where(AppSetting.key.in_(ids_by_key))):
-        records = _read(row)
-        if records:
-            latest[ids_by_key[row.key]] = records[-1]["time"]
-    return latest
+    return dict(db.execute(select(RestockEpisode.task_id, func.max(RestockEpisode.opened_at))
+                           .where(RestockEpisode.task_id.in_(task_ids)).group_by(RestockEpisode.task_id)).all())
 
 
 def delete_histories(db, task_ids):
+    db.execute(delete(RestockEpisode).where(RestockEpisode.task_id.in_(task_ids)))
     db.execute(delete(AppSetting).where(AppSetting.key.in_([key(task_id) for task_id in task_ids])))
 
 
@@ -69,33 +95,27 @@ def summarize(records, tz):
 
 
 def plan_history(db, user_id, endpoint, plan_code):
-    tasks = db.scalars(select(Task.id).where(Task.user_id == user_id, Task.endpoint == endpoint))
-    keys = [key(task_id) for task_id in tasks]
-    return [item for row in db.scalars(select(AppSetting).where(AppSetting.key.in_(keys)))
-            for item in _read(row) if item["plan"] == plan_code]
+    return [_record(row) for row in db.scalars(select(RestockEpisode).join(Task)
+            .where(Task.user_id == user_id, Task.endpoint == endpoint, RestockEpisode.plan_code == plan_code,
+                   RestockEpisode.opened_at >= time.time() - 7 * 86400))]
+
+
+def task_statistics(db, task_id, tz):
+    rows = db.scalars(select(RestockEpisode).where(RestockEpisode.task_id == task_id,
+                                                 RestockEpisode.opened_at >= time.time() - 7 * 86400))
+    return summarize((_record(row) for row in rows), tz)
 
 
 def _save(task_id, changes):
     with SessionLocal.begin() as db:
         if not db.get(Task, task_id):
             return
-        setting = db.get(AppSetting, key(task_id))
-        history = _read(setting)
-        indices = {item["id"]: index for index, item in enumerate(history) if "id" in item}
-        for change in changes:
-            ident = change.get("id")
-            if ident in indices:
-                history[indices[ident]] = change
-            else:
-                if ident:
-                    indices[ident] = len(history)
-                history.append(change)
-        history.sort(key=lambda item: item["time"])
-        value = json.dumps(history[-LIMIT:], ensure_ascii=False, separators=(",", ":"))
-        if setting:
-            setting.value = value
-        else:
-            db.add(AppSetting(key=key(task_id), value=value))
+        statement = insert(RestockEpisode)
+        statement = statement.on_conflict_do_update(index_elements=["id", "task_id"], set_={
+            "peak_level": statement.excluded.peak_level, "closed_at": statement.excluded.closed_at,
+            "duration_sec": statement.excluded.duration_sec, "closed_reason": statement.excluded.closed_reason,
+        })
+        db.execute(statement, [_values(task_id, item, item.get("id") or uuid4().hex) for item in changes])
 
 
 class Recorder:

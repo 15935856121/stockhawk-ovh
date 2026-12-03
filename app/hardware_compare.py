@@ -13,14 +13,14 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, IPvAnyAddress, ValidationError
-from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, or_, select
+from sqlalchemy.dialects.sqlite import insert
 
 from . import account as A
 from . import ovh_engine as E
 from . import specs as S
 from .i18n import T, TDict
-from .models import AppSetting, Order
+from .models import AppSetting, HwMeasurement, Order
 
 RESULTS = TDict({"unknown": "待核对", "partial": "已核对部分配置", "same": "与订购规格一致",
                  "upgrade": "实测升级", "reported_upgrade": "OVH 记录显示升级",
@@ -295,9 +295,50 @@ def measurement_key(user_id, endpoint, name):
     return "hw:" + hashlib.sha256(f"{user_id}:{endpoint}:{name}".encode()).hexdigest()[:60]
 
 
+MEASUREMENT_SCOPE = ["user_id", "endpoint", "service_name"]
+
+
+def _captured(value):
+    parsed = dt.datetime.fromisoformat(value)
+    if parsed.tzinfo is not None:
+        return parsed.astimezone(dt.timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _measurement_rows(db, user_id, endpoint, names):
+    """Fetch and backfill measurements without changing the public JSON representation."""
+    names = set(names)
+    if not names:
+        return {}
+    scope = (HwMeasurement.user_id == user_id, HwMeasurement.endpoint == endpoint)
+    rows = db.scalars(select(HwMeasurement).where(*scope, HwMeasurement.service_name.in_(names)))
+    measurements = {row.service_name: _json_object(row.payload_json) for row in rows}
+    wanted = {measurement_key(user_id, endpoint, name): name for name in names - measurements.keys()}
+    if not wanted:
+        return measurements
+    for entry in list(db.scalars(select(AppSetting).where(AppSetting.key.in_(wanted)))):
+        name = wanted[entry.key]
+        record = _json_object(entry.value)
+        try:
+            captured = _captured(record["captured_at"])
+            ip = record["ip"]
+        except (ValueError, KeyError, TypeError):
+            measurements[name] = record
+            continue
+        result = db.execute(insert(HwMeasurement).values(
+            user_id=user_id, endpoint=endpoint, service_name=name, server_ip=ip,
+            result=record.get("result", "unknown"), payload_json=entry.value, captured_at=captured
+        ).on_conflict_do_nothing(index_elements=MEASUREMENT_SCOPE))
+        if not result.rowcount:
+            record = _json_object(db.scalar(select(HwMeasurement.payload_json)
+                                           .where(*scope, HwMeasurement.service_name == name)))
+        measurements[name] = record
+        db.delete(entry)
+    return measurements
+
+
 def read_measurement(db, user_id, endpoint, name, ip=None):
-    value = db.get(AppSetting, measurement_key(user_id, endpoint, name))
-    record = _json_object(value.value) if value else {}
+    record = _measurement_rows(db, user_id, endpoint, [name]).get(name, {})
     return record if ip is None or record.get("ip") == ip else {}
 
 
@@ -324,20 +365,16 @@ def field_gain(ordered, observed, field, state):
 
 
 def comparison_summaries(db, user_id, endpoint, rows, billing=None):
-    keys = {measurement_key(user_id, endpoint, row["name"]): row for row in rows if row.get("ip")}
-    if not keys:
-        return {}
+    owned = {row["name"]: row for row in rows if row.get("ip")}
     summaries = {}
-    for entry in db.scalars(select(AppSetting).where(AppSetting.key.in_(keys))):
-        row = keys[entry.key]
-        record = _json_object(entry.value)
-        if record.get("ip") != row.get("ip"):
+    for name, record in _measurement_rows(db, user_id, endpoint, owned).items():
+        if record.get("ip") != owned[name]["ip"]:
             continue
         result = record.get("result", "unknown")
         states = record.get("states") or {}
-        summaries[row["name"]] = {"result": result, "label": RESULTS.get(result, RESULTS["unknown"]),
-                                  "upgrades": [FIELDS[field] for field in FIELDS if states.get(field) == "upgrade"]}
-    remaining = {row["name"]: row for row in keys.values() if row["name"] not in summaries}
+        summaries[name] = {"result": result, "label": RESULTS.get(result, RESULTS["unknown"]),
+                           "upgrades": [FIELDS[field] for field in FIELDS if states.get(field) == "upgrade"]}
+    remaining = {name: row for name, row in owned.items() if name not in summaries}
     if not remaining:
         return summaries
     orders = db.scalars(select(Order).where(Order.user_id == user_id, Order.endpoint == endpoint, Order.kind == "order",
@@ -363,24 +400,19 @@ def comparison_summaries(db, user_id, endpoint, rows, billing=None):
 
 
 def save_measurement(db, user_id, endpoint, name, sample, baseline):
-    key = measurement_key(user_id, endpoint, name)
+    _measurement_rows(db, user_id, endpoint, [name])
     result, states = compare(baseline, sample["hardware"], measured=True)
     record = json.dumps({**sample, "result": result, "states": states}, ensure_ascii=False)
-    for _ in range(3):
-        row = db.get(AppSetting, key)
-        if row:
-            old = _json_object(row.value)
-            if old.get("ip") == sample["ip"] and old.get("captured_at", "") > sample["captured_at"]:
-                raise BadMeasurement(T("当前服务器已有更新的实测记录。"))
-            saved = db.execute(update(AppSetting).where(AppSetting.key == key, AppSetting.value == row.value).values(value=record))
-            if not saved.rowcount:
-                db.rollback()
-                continue
-        else:
-            db.add(AppSetting(key=key, value=record))
-        try:
-            db.commit()
-            return
-        except IntegrityError:
-            db.rollback()
-    raise BadMeasurement(T("实测记录刚被更新，请刷新后重试。"))
+    statement = insert(HwMeasurement).values(
+        user_id=user_id, endpoint=endpoint, service_name=name, server_ip=sample["ip"], result=result,
+        payload_json=record, captured_at=_captured(sample["captured_at"]),
+    )
+    saved = db.execute(statement.on_conflict_do_update(index_elements=MEASUREMENT_SCOPE, set_={
+        "server_ip": statement.excluded.server_ip, "result": statement.excluded.result,
+        "payload_json": statement.excluded.payload_json, "captured_at": statement.excluded.captured_at,
+    }, where=or_(HwMeasurement.server_ip != statement.excluded.server_ip,
+                 HwMeasurement.captured_at <= statement.excluded.captured_at)))
+    if not saved.rowcount:
+        raise BadMeasurement(T("当前服务器已有更新的实测记录。"))
+    db.execute(delete(AppSetting).where(AppSetting.key == measurement_key(user_id, endpoint, name)))
+    db.commit()

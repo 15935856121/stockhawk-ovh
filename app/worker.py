@@ -15,7 +15,7 @@ import os
 import threading
 import time
 
-from sqlalchemy import delete, select, func
+from sqlalchemy import delete, select
 
 from .account import ORDER_STATUS_CN
 from .catalog import get_catalog, cur_symbol, find_plan_successors
@@ -77,17 +77,28 @@ def registry_get(task_id: int) -> list[str]:
             return []
 
 
+PINNED_MARKERS = {"START", "STOPPED", "DONE", "AUTH_OK", "STOCK_FOUND", "PREVIEW", "ORDER_TRY",
+                  "ORDER_PLACED", "ORDER_PAID", "ORDER_FAIL", "ORDER_UNPAID", "PENDING_CONFIRM",
+                  "LISTED", "BACKOFF", "ERROR"}
+_log_writes = {}
+_log_lock = threading.Lock()
+
+
 def tlog(task_id: int, marker: str, msg: str = "") -> None:
-    with SessionLocal() as db:
+    with _log_lock:
+        writes = _log_writes.get(task_id, 0) + 1
+        if writes >= 200:
+            _log_writes.pop(task_id, None)
+        else:
+            _log_writes[task_id] = writes
+    with SessionLocal.begin() as db:
         db.add(TaskLog(task_id=task_id, marker=marker, msg=msg[:4000]))
-        db.commit()
-        n = db.scalar(select(func.count(TaskLog.id)).where(TaskLog.task_id == task_id))
-        if n and n > LOG_KEEP_PER_TASK + 200:
-            cutoff = db.scalar(select(TaskLog.id).where(TaskLog.task_id == task_id)
-                               .order_by(TaskLog.id.desc()).offset(LOG_KEEP_PER_TASK).limit(1))
-            if cutoff:
-                db.execute(delete(TaskLog).where(TaskLog.task_id == task_id, TaskLog.id <= cutoff))
-                db.commit()
+        if writes >= 200:
+            normal = (TaskLog.task_id == task_id, TaskLog.marker.not_in(PINNED_MARKERS))
+            cutoff = db.scalar(select(TaskLog.id).where(*normal).order_by(TaskLog.id.desc())
+                               .offset(LOG_KEEP_PER_TASK).limit(1))
+            if cutoff is not None:
+                db.execute(delete(TaskLog).where(*normal, TaskLog.id <= cutoff))
 
 
 def set_status(task_id: int, status: str, text: str = "", enabled: bool | None = None, **fields) -> None:

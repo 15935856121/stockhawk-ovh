@@ -1452,7 +1452,7 @@ def task_detail(tid: int, request: Request, user: User = Depends(require_user), 
     tg_ok, tg_why = tg_status(db, user.id) if t.notify_only else (True, "")
     restocks = RH.read(db, tid)
     return render(request, "task_detail.html", user, t=t, live=manager.state(tid), orders=orders, plans=nice_plans(t),
-                  restocks=restocks, restock_stats=RH.summarize(restocks, TZ), restock_limit=RH.LIMIT, retired_plans=RP.read(db, tid),
+                  restocks=restocks, restock_stats=RH.task_statistics(db, tid, TZ), restock_limit=RH.LIMIT, retired_plans=RP.read(db, tid),
                   TG_OK=tg_ok, TG_WHY=tg_why)
 
 
@@ -1753,6 +1753,7 @@ async def api_account(request: Request, refresh: int = 0, user: User = Depends(r
                         for row in servers["rows"]]
                 entry = {**entry, "data": {**data, "servers": {**servers, "rows": rows}}}
         out.append(entry)
+    db.commit()
     return {"endpoints": out, "ttl": A.CACHE_TTL, "orderDays": A.ORDER_DAYS, "orderLimit": A.ORDER_LIMIT}
 
 
@@ -1963,17 +1964,22 @@ async def _server_directory_rows(user, db):
         return [{**row, "endpoint": endpoint, "alias": aliases.get(row["name"], "")} for row in rows], None
 
     data = await asyncio.gather(*(entries(endpoint) for endpoint in endpoints))
+    db.commit()
     return {"rows": [row for rows, _ in data for row in rows], "failed": [endpoint for _, endpoint in data if endpoint]}
 
 
 @app.get("/fleet", response_class=HTMLResponse)
 async def fleet_page(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
-    return render(request, "fleet.html", user, fleet=FL.view(db, user.id))
+    fleet = FL.view(db, user.id)
+    db.commit()
+    return render(request, "fleet.html", user, fleet=fleet)
 
 
 @app.get("/api/fleet")
 async def api_fleet(user: User = Depends(require_user), db: Session = Depends(get_db)):
-    return FL.view(db, user.id)
+    fleet = FL.view(db, user.id)
+    db.commit()
+    return fleet
 
 
 @app.get("/api/cmdk")
@@ -1995,6 +2001,7 @@ def command_palette(user: User = Depends(require_user), db: Session = Depends(ge
         items.append({"kind": asset["kind"], "title": asset["alias"] or asset["display"] or asset["name"],
                       "subtitle": " · ".join(filter(None, [asset["name"], *asset["ips"], asset["dc"], asset["endpoint"]])),
                       "url": asset["url"]})
+    db.commit()
     return {"items": items}
 
 
@@ -2323,6 +2330,7 @@ async def server_detail(endpoint: str, name: str, request: Request, user: User =
                                                         Order.server_name == name, Order.kind == "order").order_by(Order.id.desc()))
             comparison = HW.comparison_summaries(sdb, user.id, endpoint, [view["server"]]).get(name, {})
             view["server"]["alias"] = SA.read(sdb, user.id, endpoint, [name]).get(name, "")
+            sdb.commit()
     except Exception:
         local_order = None
     if not comparison and HW.has_hardware(view["server"].get("hardware") or {}):
@@ -2346,7 +2354,8 @@ async def server_alias_save(endpoint: str, name: str, request: Request, user: Us
     if len(alias) > 72 or any(ord(char) < 32 or ord(char) == 127 for char in alias):
         flash(request, T("别名须为单行，最多 72 个字符。"), "err")
     else:
-        put_setting(db, SA.key(user.id, endpoint, name), alias)
+        SA.save(db, user.id, endpoint, name, alias)
+        db.commit()
         flash(request, T("已保存本地别名。") if alias else T("已清除本地别名。"))
     return redirect(f"/servers/{endpoint}/{name}")
 
@@ -2363,10 +2372,11 @@ async def server_comparison(endpoint: str, name: str, request: Request, user: Us
     if not limiter.check(f"server_comparison:{user.id}", 20, 60):
         raise HTTPException(429, T("请求过于频繁"))
     server = await _read_service_view(A.fetch_server_for_comparison, client, name)
-    server["alias"] = SA.read(db, user.id, endpoint, [name]).get(name, "")
     order = _confirmed_server_order(db, user, endpoint, name)
     purchased = await asyncio.to_thread(HW.purchased_spec, client, server, order)
+    server["alias"] = SA.read(db, user.id, endpoint, [name]).get(name, "")
     measurement = HW.read_measurement(db, user.id, endpoint, name, server["ip"])
+    db.commit()
     actual = measurement.get("hardware") or {}
     measured = HW.has_hardware(actual)
     observed = actual if measured else server["hardware"]

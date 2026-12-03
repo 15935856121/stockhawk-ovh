@@ -108,7 +108,7 @@
           <td class="mono small">{{ item.time|lt }}</td><td><b>{{ item.model }}</b> <code class="pc">{{ item.plan }}</code></td>
           <td>{{ item.ram }} · {{ item.disk }}</td><td>{{ item.datacenter }}</td><td>{{ item.status }}{% if item.peak_status and item.peak != item.availability %}<small class="muted workspace-secondary">{{ _("峰值：{0}", item.peak_status) }}</small>{% endif %}</td>
           <td>{{ _("{0} 秒", item.duration_sec) if item.duration_sec is defined and item.duration_sec is not none
-                 else (_("当前有货") if item.id is defined and not item.closed_at else "–") }}</td>
+                 else (_("当前有货") if item.id is defined and not item.closed_at and not item.closed_reason else "–") }}</td>
         </tr>{% endfor %}</tbody>
       </table></div>
     {% else %}<p class="muted small">{{ _("暂无检测到的补货记录。") }}</p>{% endif %}

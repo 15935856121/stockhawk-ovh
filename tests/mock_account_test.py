@@ -222,6 +222,8 @@ def test_view_routes():
     from app.models import User
 
     auto_migrate()
+    with SessionLocal.begin() as db:
+        db.add(User(id=2, username="demo", password_hash="fixture"))
     client = TestClient(app, cookies={LANG_COOKIE: "en"})
     check(client.get("/ovh", follow_redirects=False).status_code == 303, "web: OVH account requires login")
     check(client.get("/api/server-directory").status_code == 401, "web: server directory requires login")

@@ -40,6 +40,32 @@ class UserSshKey(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class ServerAlias(Base):
+    __tablename__ = "server_aliases"
+    __table_args__ = (UniqueConstraint("user_id", "endpoint", "service_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(16))
+    service_name: Mapped[str] = mapped_column(String(160))
+    alias: Mapped[str] = mapped_column(String(80))
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class HwMeasurement(Base):
+    __tablename__ = "hw_measurements"
+    __table_args__ = (UniqueConstraint("user_id", "endpoint", "service_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(16))
+    service_name: Mapped[str] = mapped_column(String(160))
+    server_ip: Mapped[str] = mapped_column(String(64))
+    result: Mapped[str] = mapped_column(String(24))
+    payload_json: Mapped[str] = mapped_column(Text)
+    captured_at: Mapped[dt.datetime] = mapped_column(DateTime)
+
+
 class AppSetting(Base):
     __tablename__ = "settings"
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -134,6 +160,25 @@ class Task(Base):
     def pay_mode(self) -> str:
         """notify | dry | order | pay"""
         return "notify" if self.notify_only else ("dry" if self.dry_run else ("pay" if self.auto_pay else "order"))
+
+
+class RestockEpisode(Base):
+    __tablename__ = "restock_episodes"
+    __table_args__ = (Index("ix_restock_task_time", "task_id", "opened_at"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
+    plan_code: Mapped[str] = mapped_column(String(80))
+    model_label: Mapped[str] = mapped_column(String(160))
+    memory: Mapped[str] = mapped_column(String(120))
+    storage: Mapped[str] = mapped_column(String(160))
+    dc: Mapped[str] = mapped_column(String(16))
+    availability: Mapped[str] = mapped_column(String(32))
+    peak_level: Mapped[str] = mapped_column(String(32))
+    opened_at: Mapped[float] = mapped_column(Float)
+    closed_at: Mapped[float | None] = mapped_column(Float)
+    duration_sec: Mapped[int | None] = mapped_column(Integer)
+    closed_reason: Mapped[str] = mapped_column(String(24), default="")
 
 
 class TaskLog(Base):

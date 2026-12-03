@@ -14,6 +14,7 @@ os.environ["DATA_DIR"] = DATA.name
 
 from app import hardware_compare as H
 from app.db import SessionLocal, auto_migrate
+from app.models import User
 
 
 def option(code):
@@ -28,6 +29,8 @@ class HardwareCompareTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         auto_migrate()
+        with SessionLocal.begin() as db:
+            db.add(User(id=1, username="fixture", password_hash="fixture"))
 
     def test_billing_uses_ordered_options_and_handles_ambiguity(self):
         main = {"resource": {"product": {"description": "Intel Xeon E-2386G"}}}

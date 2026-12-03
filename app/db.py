@@ -33,6 +33,8 @@ def get_db():
 def auto_migrate() -> None:
     """Create tables and add any columns missing from existing SQLite tables (additive only)."""
     from sqlalchemy import inspect, text
+    from . import restock_history
+
     Base.metadata.create_all(engine)
     insp = inspect(engine)
     with engine.begin() as conn:
@@ -51,3 +53,6 @@ def auto_migrate() -> None:
                 elif isinstance(default, str):
                     dflt = " DEFAULT '" + default.replace("'", "''") + "'"
                 conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl_type}{dflt}'))
+
+    with SessionLocal.begin() as db:
+        restock_history.migrate_legacy(db)
