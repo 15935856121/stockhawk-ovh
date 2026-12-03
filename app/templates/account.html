@@ -27,6 +27,36 @@
     <p class="muted small" style="margin:12px 0 0">{{ _("怀疑密码泄露时：先修改密码，再到「OVH 密钥」页删除并在 OVH 控制台撤销对应的 API 令牌。") }}</p>
   </div>
 </div>
+<section class="card" id="ssh-keys">
+  <h2>{{ ic("key") }} {{ _("常用 SSH 公钥保险箱") }}</h2>
+  {% if keys %}
+  <div class="tablewrap"><table class="t workspace-table">
+    <thead><tr><th scope="col">{{ _("标签") }}</th><th scope="col">{{ _("公钥指纹") }}</th>
+      <th scope="col">{{ _("来源") }}</th><th scope="col">{{ _("操作") }}</th></tr></thead>
+    <tbody>{% for key in keys %}<tr>
+      <td>{{ key.label }}</td><td><code>{{ key.fingerprint }}</code><small class="muted workspace-secondary">{{ key.type }}</small></td>
+      <td>{{ key.endpoint if key.endpoint else _("本地保险箱") }}</td><td>
+      {% if key.id %}
+      <form method="post" action="/account/ssh-keys/{{ key.id }}/delete">
+        <input name="csrf" type="hidden" value="{{ csrf }}">
+        <button class="ghost danger sm" data-confirm="{{ _('从保险箱删除这把公钥？') }}">{{ _("删除") }}</button>
+      </form>
+      {% else %}<span class="muted small">{{ _("仅可查看") }}</span>{% endif %}
+      </td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">{{ _("还没有常用 SSH 公钥。") }}</p>{% endif %}
+  <details class="ssh-key-add">
+    <summary>{{ _("添加 SSH 公钥") }}</summary>
+    <form method="post" action="/account/ssh-keys" class="service-form">
+      <input name="csrf" type="hidden" value="{{ csrf }}">
+      <label>{{ _("标签") }}<input name="label" required maxlength="64"></label>
+      <label>{{ _("SSH 公钥") }}<textarea name="public_key" class="mono" rows="2" required maxlength="8192"
+              autocomplete="off" spellcheck="false" placeholder="ssh-ed25519 …"></textarea></label>
+      <button class="btn">{{ _("保存 SSH 公钥") }}</button>
+    </form>
+  </details>
+</section>
 <div class="card">
   <div class="row between">
     <h2>{{ ic("history") }} {{ _("最近活动") }} <span class="muted small">{{ _("最近 50 条") }}</span></h2>

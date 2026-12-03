@@ -1,0 +1,56 @@
+{% from "_macros.html" import ic %}{% from "_ssh_key_chips.html" import key_chips with context %}
+{% macro standard_install(endpoint, service_name, install_templates, layout, keys, chosen="") %}
+{% if install_templates %}
+<section class="card">
+  <details>
+    <summary style="margin-top:0"><b>{{ ic("warning") }} {{ _("重装 Debian 系统（高危操作）") }}</b> <span class="muted small">{{ _("展开以配置重装模板与 SSH 公钥") }}</span></summary>
+    <div class="warn small" style="margin:12px 0">{{ ic("warning") }} <span>{{ _("重装会清空安装磁盘组。OVH 默认也会清空其余磁盘组，请先备份数据。") }}</span></div>
+    <form method="post" action="{{ request.url_for('server_action', endpoint=endpoint, name=service_name) }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="install">
+      <div class="grid2">
+        <label for="install-system">{{ _("Debian 版本") }}
+          <select id="install-system" name="system" required>
+            {% for system in install_templates %}<option value="{{ system }}"{% if system == (chosen or 'debian12_64') %} selected{% endif %}>{{ system }}</option>{% endfor %}
+          </select>
+        </label>
+        <div>
+          <label for="install-key">{{ _("root / 默认用户登录 SSH 公钥") }}</label>
+          {{ key_chips("install-key", keys) }}
+          <textarea id="install-key" name="install_key" rows="2" maxlength="8192" required autocomplete="off"
+                    spellcheck="false" class="mono" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI…"></textarea>
+        </div>
+      </div>
+      {% if layout %}
+      <fieldset class="service-protocols">
+        <legend>{{ _("磁盘组与数据保留") }}</legend>
+        <input type="hidden" name="disk_revision" value="{{ layout.revision }}">
+        <label for="install-group">{{ _("安装磁盘组") }}</label>
+        <select id="install-group" name="install_group" required>
+          {% if layout.default is none %}<option value="" selected disabled>{{ _("选择安装磁盘组") }}</option>{% endif %}
+          {% for id, disks in layout.groups.items() %}
+          <option value="{{ id }}"{% if id == layout.default %} selected{% endif %}>{{ _("磁盘组 {0}", id) }} · {{ disks or '–' }}{% if id == layout.default %} · {{ _("OVH 默认") }}{% endif %}</option>
+          {% endfor %}
+        </select>
+        {% if layout.groups|length > 1 %}
+        <label class="check" style="margin-top:10px"><input type="checkbox" name="keep_other_groups" value="yes" checked>{{ _("保留其余磁盘组上的数据") }}</label>
+        {% endif %}
+      </fieldset>
+      {% endif %}
+      <div style="margin-top:12px">
+        <label for="confirm-name">{{ _("输入服务器名确认重装：") }}
+          <code class="wrap fill-chip" role="button" tabindex="0" data-fill-target="confirm-name" data-fill-value="{{ service_name }}" title="{{ _('点击自动填入服务器名') }}" data-private>{{ service_name }}</code>
+          <input id="confirm-name" name="confirm_name" maxlength="253" required autocomplete="off" spellcheck="false" class="mono" data-private>
+        </label>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="danger">{{ ic("delete") }} {{ _("确认清空数据并提交重装") }}</button>
+        <a class="btn" href="{{ request.url_for('server_installation', endpoint=endpoint, name=service_name) }}">{{ _("高级分区与 RAID") }}</a>
+        <a class="btn" href="{{ request.url_for('server_inspection', endpoint=endpoint, name=service_name) }}">{{ _("查看安装进度") }}</a>
+        <span class="muted small">{{ _("需要 OVH 令牌具备 POST /dedicated/server/*/reinstall 权限") }}</span>
+      </div>
+    </form>
+  </details>
+</section>
+{% endif %}
+{% endmacro %}

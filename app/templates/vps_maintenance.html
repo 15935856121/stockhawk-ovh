@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% from "_macros.html" import ovh_problem, ovh_time %}
+{% from "_ssh_key_chips.html" import key_chips with context %}
 {% block title %}{{ tabs[tab] }} · {{ service_name }}{% endblock %}
 {% block content %}
 <div class="pagehead"><div><h1>{{ tabs[tab] }}</h1><p class="mono wrap"><span data-private>{{ service_name }}</span></p></div>
@@ -39,7 +40,8 @@
       {% if ssh_keys %}<label for="vps-key">{{ _("OVH 已登记的 SSH 密钥") }}</label>
       <select id="vps-key" name="ssh_key"><option value="">{{ _("可选") }}</option>{% for key in ssh_keys %}<option value="{{ key }}">{{ key }}</option>{% endfor %}</select>{% endif %}
       <label for="vps-public-key">{{ _("登录 SSH 公钥") }} <span class="hint">{{ _("可选") }}</span></label>
-      <textarea id="vps-public-key" name="public_key" maxlength="4096" rows="2" autocomplete="off" spellcheck="false" class="mono"></textarea>
+      {{ key_chips("vps-public-key", vault_keys) }}
+      <textarea id="vps-public-key" name="public_key" maxlength="8192" rows="2" autocomplete="off" spellcheck="false" class="mono"></textarea>
       <label for="rebuild-confirm">{{ _("输入 VPS 服务名确认") }}</label><input id="rebuild-confirm" name="confirm_name" maxlength="253" required autocomplete="off" spellcheck="false">
       <button class="danger">{{ _("提交重装") }}</button>
     </form>

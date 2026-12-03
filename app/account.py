@@ -7,7 +7,6 @@ WORKERS calls run at the same time (polite to the OVH API rate limits).
 from __future__ import annotations
 
 import asyncio
-import base64
 import datetime as dt
 import hashlib
 import json
@@ -15,6 +14,7 @@ import logging
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote
 
 import ovh.exceptions as oe
 
@@ -22,6 +22,7 @@ from . import fx as FX
 from . import ordersum as OS
 from . import ovh_engine as E
 from . import specs as S
+from .ssh_keys import parse_openssh_pubkey
 from .i18n import T, TDict, get_lang, lang_scope, tr
 
 log = logging.getLogger("account")
@@ -353,20 +354,10 @@ def _debian_templates(result: dict) -> list[str]:
 
 
 def _public_ssh_key(value: str) -> str:
-    if not isinstance(value, str) or len(value) > 4096:
-        raise InvalidPublicKey()
-    key = value.strip()
-    parts = key.split(maxsplit=2)
-    if "\n" in key or "\r" in key or len(parts) < 2 or not re.fullmatch(r"ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)", parts[0]):
-        raise InvalidPublicKey()
     try:
-        raw = base64.b64decode(parts[1], validate=True)
+        return parse_openssh_pubkey(value)[0]
     except ValueError:
         raise InvalidPublicKey() from None
-    algorithm = parts[0].encode("ascii")
-    if len(raw) <= 4 + len(algorithm) or int.from_bytes(raw[:4], "big") != len(algorithm) or raw[4:4 + len(algorithm)] != algorithm:
-        raise InvalidPublicKey()
-    return " ".join(parts[:2])
 
 
 def _parse_iso_dt(val) -> dt.datetime | None:
@@ -575,6 +566,11 @@ def fetch_account(endpoint: str, creds: tuple[str, str, str]) -> dict:
             except Exception as e:
                 log.warning("account %s %s: %s", endpoint, key, e)
                 out["errors"][key] = f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
+        names = _soft(c, "/me/sshKey", [])
+        if isinstance(names, list):
+            paths = ["/me/sshKey/" + quote(name, safe="") for name in names if isinstance(name, str)]
+            out["sshKeys"] = [entry for entry in pool.map(lambda path: _soft(c, path), paths)
+                              if isinstance(entry, dict)]
     if out["orders"] and out["servers"]:
         orders_by_server = {}
         for order in out["orders"]["rows"]:

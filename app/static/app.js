@@ -255,8 +255,19 @@ document.addEventListener("click", async e => {
   const fill = e.target.closest("[data-fill-target]");
   if (fill) {
     e.preventDefault();
-    const input = document.getElementById(fill.dataset.fillTarget);
-    if (input) { input.value = fill.dataset.fillValue || ""; input.focus(); input.dispatchEvent(new Event("input", {bubbles: true})); }
+    const input = document.getElementById(fill.dataset.fillTarget.replace(/^#/, ""));
+    if (input) {
+      input.value = fill.dataset.fillValue || "";
+      if (input.name === "public_key") {
+        const registered = input.form?.elements.namedItem("ssh_key");
+        if (registered) registered.value = "";
+      }
+      input.focus();
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+      input.classList.add("filled-highlight");
+      clearTimeout(input._fillTimer);
+      input._fillTimer = setTimeout(() => input.classList.remove("filled-highlight"), 750);
+    }
     return;
   }
   const pill = e.target.closest("[data-pill-target]");

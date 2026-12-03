@@ -22,6 +22,7 @@ from markupsafe import Markup
 from ovh.exceptions import ResourceNotFoundError
 from pydantic import ValidationError
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 from starlette.middleware.sessions import SessionMiddleware
@@ -30,7 +31,7 @@ from . import config
 from . import ovh_engine as E
 from .catalog import cur_symbol, find_plan_successors, get_catalog, plan_detail, plan_summaries
 from .db import Base, SessionLocal, auto_migrate, engine, get_db
-from .models import AppSetting, AuditLog, Credential, NotifySetting, Order, Task, TaskLog, User, plan_price_cap, task_plans, utcnow
+from .models import AppSetting, AuditLog, Credential, NotifySetting, Order, Task, TaskLog, User, UserSshKey, plan_price_cap, task_plans, utcnow
 from .notify import CATEGORIES, CATEGORY_HELP, send_test as notify_send_test
 from .netguard import check_url
 from .tracker import tracker, check_order, requeue_unverified_deliveries
@@ -51,6 +52,7 @@ from . import telegram_download as TD
 from . import order_watch as OW
 from . import service_watch as SW
 from . import server_aliases as SA
+from . import ssh_keys as SK
 from . import support as SP
 from . import order_payments as OP
 from . import task_exchange as TX
@@ -421,10 +423,58 @@ async def logout(request: Request):
 
 
 # ---------------------------------------------------------------- account & security
+def _available_ssh_keys(user_id, endpoint=None):
+    with SessionLocal() as db:
+        endpoints = ([endpoint] if endpoint else db.scalars(select(Credential.endpoint)
+                     .where(Credential.user_id == user_id).order_by(Credential.endpoint)))
+        snapshots = [(ep, (A.cache.snapshot(user_id, ep).get("data") or {}).get("sshKeys", []))
+                     for ep in endpoints]
+        return SK.read(db, user_id, snapshots)
+
+
 @app.get("/account", response_class=HTMLResponse)
 def account_page(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
     logs = list(db.scalars(select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.id.desc()).limit(50)))
-    return render(request, "account.html", user, logs=logs, ACTION_CN=ACTION_CN)
+    return render(request, "account.html", user, logs=logs, ACTION_CN=ACTION_CN, keys=_available_ssh_keys(user.id))
+
+
+@app.post("/account/ssh-keys")
+async def ssh_key_add(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    form = await form_csrf(request, status_code=403)
+    label = str(form.get("label") or "").strip()
+    if not label or len(label) > 64 or not label.isprintable():
+        raise HTTPException(400, T("公钥标签须为 1 至 64 个可显示字符。"))
+    try:
+        public, kind, fingerprint = SK.parse_openssh_pubkey(form.get("public_key"))
+    except ValueError:
+        raise HTTPException(400, T("请输入单行 OpenSSH 公钥。")) from None
+    try:
+        stored = SK.store(db, user.id, label, public, kind, fingerprint)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        flash(request, T("这把 SSH 公钥已在保险箱中。"), "err")
+    else:
+        if stored:
+            audit(request, user.id, "ssh_key_add", fingerprint)
+            flash(request, T("SSH 公钥已保存"))
+        else:
+            flash(request, T("保险箱最多保存 20 把 SSH 公钥。"), "err")
+    return redirect("/account#ssh-keys")
+
+
+@app.post("/account/ssh-keys/{key_id}/delete")
+async def ssh_key_delete(key_id: int, request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    await form_csrf(request, status_code=403)
+    row = db.scalar(select(UserSshKey).where(UserSshKey.id == key_id, UserSshKey.user_id == user.id))
+    if row is None:
+        raise HTTPException(404)
+    fingerprint = row.fingerprint
+    db.delete(row)
+    db.commit()
+    audit(request, user.id, "ssh_key_delete", fingerprint)
+    flash(request, T("SSH 公钥已删除"))
+    return redirect("/account#ssh-keys")
 
 
 @app.post("/account/password")
@@ -2086,7 +2136,7 @@ async def vps_maintenance(endpoint: str, name: str, request: Request, tab: str =
         raise HTTPException(429, T("请求过于频繁"))
     view = await _read_service_view(SD.vps_maintenance, c, name, tab)
     return render(request, "vps_maintenance.html", user, endpoint=endpoint, service_name=name,
-                  tab=tab, tabs=SD.VPS_MAINTENANCE, **view)
+                  tab=tab, tabs=SD.VPS_MAINTENANCE, vault_keys=_available_ssh_keys(user.id, endpoint), **view)
 
 
 @app.post("/vps/{endpoint}/{name}/maintenance")
@@ -2211,7 +2261,8 @@ async def server_installation(endpoint: str, name: str, request: Request, system
     if not limiter.check(f"ovh_view:{user.id}", 20, 60):
         raise HTTPException(429, T("请求过于频繁"))
     view = await _read_service_view(IS.view, c, name, system)
-    return render(request, "server_installation.html", user, endpoint=endpoint, service_name=name, **view)
+    return render(request, "server_installation.html", user, endpoint=endpoint, service_name=name,
+                  vault_keys=_available_ssh_keys(user.id, endpoint), **view)
 
 
 @app.get("/servers/{endpoint}/{name}", response_class=HTMLResponse)
@@ -2243,7 +2294,7 @@ async def server_detail(endpoint: str, name: str, request: Request, user: User =
         if report["result"] != "unknown":
             comparison = report
     return render(request, "server_detail.html", user, endpoint=endpoint, local_order=local_order,
-                  comparison=comparison, **view)
+                  comparison=comparison, vault_keys=_available_ssh_keys(user.id, endpoint), **view)
 
 
 @app.post("/servers/{endpoint}/{name}/alias")

@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% from "_macros.html" import ic %}
 {% from "_server_switcher.html" import server_switcher with context %}
+{% from "_ssh_key_chips.html" import key_chips with context %}
+{% from "_standard_install.html" import standard_install with context %}
 {% block title %}{{ server.alias or server.displayName or server.name }}{% endblock %}
 {% block content %}
 {% set st_cls = {'ok': 'green', 'error': 'red', 'hacked': 'red', 'hackedBlocked': 'red'}.get(server.state, 'amber') %}
@@ -132,7 +134,8 @@
         {% if boots|selectattr('rescue')|list %}
         <div id="rescue-wrap" style="margin-top:10px">
           <label for="rescue-key">{{ _("救援 SSH 公钥（可选）") }}</label>
-          <textarea id="rescue-key" name="rescue_key" rows="2" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="rescue-key-hint" class="mono" placeholder="ssh-ed25519 …"></textarea>
+          {{ key_chips("rescue-key", vault_keys) }}
+          <textarea id="rescue-key" name="rescue_key" rows="2" maxlength="8192" autocomplete="off" spellcheck="false" aria-describedby="rescue-key-hint" class="mono" placeholder="ssh-ed25519 …"></textarea>
           <p id="rescue-key-hint" class="muted small" style="margin-top:4px">{{ _("选择救援模式时可填写公钥。留空沿用 OVH 已有设置。") }}</p>
         </div>
         {% endif %}
@@ -178,7 +181,8 @@
         </select>
         {% if mode == 'rescue' %}
         <label for="quick-rescue-key">{{ _("救援 SSH 公钥（可选）") }}</label>
-        <textarea id="quick-rescue-key" name="rescue_public_key" class="mono" rows="2" maxlength="4096" spellcheck="false" aria-describedby="quick-rescue-hint"></textarea>
+        {{ key_chips("quick-rescue-key", vault_keys) }}
+        <textarea id="quick-rescue-key" name="rescue_public_key" class="mono" rows="2" maxlength="8192" spellcheck="false" aria-describedby="quick-rescue-hint"></textarea>
         <p id="quick-rescue-hint" class="muted small">{{ _("留空时向 OVH 账户联系邮箱发送救援通知，并保留已登记的公钥。") }}</p>
         {% endif %}
         <button class="danger" data-confirm="{{ _('确认重启这台服务器并应用所选启动项？') }}">{{ _("重启进入救援") if mode == 'rescue' else _("重启到硬盘") }}</button>
@@ -189,57 +193,7 @@
   {% endif %}
 </section>
 
-{% if install_templates %}
-<section class="card">
-  <details>
-    <summary style="margin-top:0"><b>{{ ic("warning") }} {{ _("重装 Debian 系统（高危操作）") }}</b> <span class="muted small">{{ _("展开以配置重装模板与 SSH 公钥") }}</span></summary>
-    <div class="warn small" style="margin:12px 0">{{ ic("warning") }} <span>{{ _("重装会清空安装磁盘组。OVH 默认也会清空其余磁盘组，请先备份数据。") }}</span></div>
-    <form method="post" action="{{ request.url_for('server_action', endpoint=endpoint, name=server.name) }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="action" value="install">
-      <div class="grid2">
-        <label for="install-system">{{ _("Debian 版本") }}
-          <select id="install-system" name="system" required>
-            {% for system in install_templates %}<option value="{{ system }}"{% if system == 'debian12_64' %} selected{% endif %}>{{ system }}</option>{% endfor %}
-          </select>
-        </label>
-        <label for="install-key">{{ _("root / 默认用户登录 SSH 公钥") }}
-          <textarea id="install-key" name="install_key" rows="2" maxlength="4096" required autocomplete="off" spellcheck="false" class="mono" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI…"></textarea>
-        </label>
-      </div>
-      {% set layout = server.install_layout %}
-      {% if layout %}
-      <fieldset class="service-protocols">
-        <legend>{{ _("磁盘组与数据保留") }}</legend>
-        <input type="hidden" name="disk_revision" value="{{ layout.revision }}">
-        <label for="install-group">{{ _("安装磁盘组") }}</label>
-        <select id="install-group" name="install_group" required>
-          {% if layout.default is none %}<option value="" selected disabled>{{ _("选择安装磁盘组") }}</option>{% endif %}
-          {% for id, disks in layout.groups.items() %}
-          <option value="{{ id }}"{% if id == layout.default %} selected{% endif %}>{{ _("磁盘组 {0}", id) }} · {{ disks or '–' }}{% if id == layout.default %} · {{ _("OVH 默认") }}{% endif %}</option>
-          {% endfor %}
-        </select>
-        {% if layout.groups|length > 1 %}
-        <label class="check" style="margin-top:10px"><input type="checkbox" name="keep_other_groups" value="yes" checked>{{ _("保留其余磁盘组上的数据") }}</label>
-        {% endif %}
-      </fieldset>
-      {% endif %}
-      <div style="margin-top:12px">
-        <label for="confirm-name">{{ _("输入服务器名确认重装：") }}
-          <code class="wrap fill-chip" role="button" tabindex="0" data-fill-target="confirm-name" data-fill-value="{{ server.name }}" title="{{ _('点击自动填入服务器名') }}" data-private>{{ server.name }}</code>
-          <input id="confirm-name" name="confirm_name" maxlength="253" required autocomplete="off" spellcheck="false" class="mono" data-private>
-        </label>
-      </div>
-      <div class="row" style="margin-top:14px">
-        <button class="danger">{{ ic("delete") }} {{ _("确认清空数据并提交重装") }}</button>
-        <a class="btn" href="{{ request.url_for('server_installation', endpoint=endpoint, name=server.name) }}">{{ _("高级分区与 RAID") }}</a>
-        <a class="btn" href="{{ request.url_for('server_inspection', endpoint=endpoint, name=server.name) }}">{{ _("查看安装进度") }}</a>
-        <span class="muted small">{{ _("需要 OVH 令牌具备 POST /dedicated/server/*/reinstall 权限") }}</span>
-      </div>
-    </form>
-  </details>
-</section>
-{% endif %}
+{{ standard_install(endpoint, server.name, install_templates, server.install_layout, vault_keys) }}
 
 <section class="card">
   <div class="row between">

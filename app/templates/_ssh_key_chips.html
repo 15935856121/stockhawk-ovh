@@ -1,0 +1,10 @@
+{% macro key_chips(target, keys) -%}
+{% if keys %}
+<div class="ssh-key-chips row" role="group" aria-label="{{ _('填入常用 SSH 公钥') }}">
+  {% for key in keys %}
+  <button class="btn sm fill-chip" type="button" data-fill-target="#{{ target }}" data-fill-value="{{ key.public_key }}"
+          title="{{ key.fingerprint }}">{{ key.label }}{% if key.endpoint %} · OVH{% endif %}</button>
+  {% endfor %}
+</div>
+{% endif %}
+{%- endmacro %}

@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% from "_macros.html" import ic, ovh_problem with context %}
 {% from "_server_switcher.html" import server_switcher with context %}
+{% from "_ssh_key_chips.html" import key_chips with context %}
+{% from "_standard_install.html" import standard_install with context %}
 {% block title %}{{ _("高级分区与 RAID") }} · {{ service_name }}{% endblock %}
 {% block content %}
 <div class="pagehead">
@@ -23,6 +25,7 @@
   {% if template.filesystems %}<p class="small">{{ _("可用文件系统") }} · {{ template.filesystems|join(', ') }}</p>{% endif %}
   {% if template.noPartitioning %}<p class="muted small">{{ _("此模板使用 OVH 预设分区方案。") }}</p>{% endif %}
 </section>
+{{ standard_install(endpoint, service_name, systems, layout, vault_keys, chosen=system) }}
 {% if systems and layout %}
 <section class="card">
   <h2>{{ _("磁盘组与数据保留") }}</h2>
@@ -69,7 +72,8 @@
     {% endif %}
     </div>
     <label for="advanced-key">{{ _("root / 默认用户登录 SSH 公钥") }}</label>
-    <textarea id="advanced-key" name="install_key" class="mono" rows="2" maxlength="4096" spellcheck="false" required></textarea>
+    {{ key_chips("advanced-key", vault_keys) }}
+    <textarea id="advanced-key" name="install_key" class="mono" rows="2" maxlength="8192" spellcheck="false" required></textarea>
     <label for="advanced-confirm">{{ _("输入服务器名确认") }} <code class="wrap" data-private>{{ service_name }}</code></label>
     <input id="advanced-confirm" name="confirm_name" maxlength="253" autocomplete="off" spellcheck="false" data-private required>
     <button class="danger">{{ _("确认清空数据并提交重装") }}</button>
