@@ -21,13 +21,15 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 from ovh.exceptions import ResourceNotFoundError
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import config
+from . import qr_svg
+from . import totp as TO
 from . import ovh_engine as E
 from .catalog import cur_symbol, find_plan_successors, get_catalog, plan_detail, plan_summaries
 from .db import Base, SessionLocal, auto_migrate, engine, get_db
@@ -362,10 +364,37 @@ DUMMY_HASH = hash_password(secrets.token_urlsafe(12))
 
 
 # ---------------------------------------------------------------- auth
+def _challenged_user(request, db):
+    uid = request.session.get("totp_uid")
+    if not uid:
+        return None
+    user = db.get(User, uid)
+    if (user and user.is_active and user.totp_secret_enc and TO.now() <= request.session.get("totp_exp", 0)
+            and user.session_epoch == request.session.get("totp_epoch")):
+        return user
+    request.session.clear()
+    return None
+
+
+def _complete_login(request, db, user):
+    start_session(request, user)
+    user.last_login_at, user.last_login_ip = utcnow(), client_ip(request)
+    if not user.lang and request.cookies.get(LANG_COOKIE):
+        user.lang = norm(request.cookies.get(LANG_COOKIE))
+    db.commit()
+    audit(request, user.id, "login")
+    response = redirect("/")
+    if user.lang:
+        lang_cookie(response, user.lang)
+    return response
+
+
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, user=Depends(current_user), db: Session = Depends(get_db)):
     if user:
         return redirect("/")
+    if _challenged_user(request, db):
+        return render(request, "login_totp.html")
     has_users = db.scalar(select(func.count(User.id))) > 0   # single-owner: the account is created with app.cli
     return render(request, "login.html", None, has_users=has_users)
 
@@ -386,16 +415,34 @@ async def login(request: Request, db: Session = Depends(get_db)):
         audit(request, u.id if u else None, "login_fail", f"username={name}")
         flash(request, T("用户名或密码错误（或账号已被停用）"), "err")
         return redirect("/login")
-    start_session(request, u)
-    u.last_login_at, u.last_login_ip = utcnow(), ip
-    if not u.lang and request.cookies.get(LANG_COOKIE):   # language picked on the login page sticks to the account
-        u.lang = norm(request.cookies.get(LANG_COOKIE))
-    db.commit()
-    audit(request, u.id, "login")
-    resp = redirect("/")
-    if u.lang:
-        lang_cookie(resp, u.lang)
-    return resp
+    if u.totp_secret_enc:
+        request.session.clear()
+        request.session.update(totp_uid=u.id, totp_exp=TO.now() + TO.CHALLENGE_TTL,
+                               totp_epoch=u.session_epoch, csrf=new_csrf())
+        return redirect("/login")
+    return _complete_login(request, db, u)
+
+
+@app.post("/login/totp")
+async def login_totp(request: Request, db: Session = Depends(get_db)):
+    form = await form_csrf(request, status_code=403)
+    user = _challenged_user(request, db)
+    if not user:
+        flash(request, T("二步验证请求已过期，请重新登录。"), "err")
+        return redirect("/login")
+    ip_gate, user_gate = f"totp-ip:{client_ip(request)}", f"totp-user:{user.id}"
+    if not limiter.check(ip_gate, 10, 600, record=False) or not limiter.check(user_gate, 8, 900, record=False):
+        flash(request, T("失败次数过多，请 15 分钟后再试"), "err")
+        return redirect("/login")
+    code = str(form.get("code") or "").strip()
+    if not TO.consume(db, user, code, TO.now()):
+        db.rollback()
+        limiter.add(ip_gate)
+        limiter.add(user_gate)
+        audit(request, user.id, "totp_login_fail")
+        flash(request, T("验证码无效、已过期或已使用。"), "err")
+        return redirect("/login")
+    return _complete_login(request, db, user)
 
 
 @app.post("/lang")
@@ -433,10 +480,63 @@ def _available_ssh_keys(user_id, endpoint=None):
         return SK.read(db, user_id, snapshots)
 
 
+def _pending_totp(request):
+    if TO.now() <= request.session.get("pending_totp_exp", 0):
+        return dec(request.session.get("pending_totp") or "")
+    request.session.pop("pending_totp", None)
+    request.session.pop("pending_totp_exp", None)
+    return ""
+
+
+@app.post("/account/totp/setup")
+async def totp_setup(request: Request, user: User = Depends(require_user)):
+    await form_csrf(request, status_code=403)
+    if not user.totp_secret_enc:
+        request.session["pending_totp"] = enc(TO.new_secret())
+        request.session["pending_totp_exp"] = TO.now() + TO.CHALLENGE_TTL
+    return redirect("/account#two-factor")
+
+
+@app.post("/account/totp/confirm")
+async def totp_confirm(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    form = await form_csrf(request, status_code=403)
+    secret = _pending_totp(request)
+    if not secret or user.totp_secret_enc:
+        flash(request, T("二步验证设置已过期或已开启。"), "err")
+        return redirect("/account#two-factor")
+    if not limiter.check(f"totp-enroll:{user.id}", 8, 600):
+        flash(request, T("尝试过于频繁，请稍后再试"), "err")
+        return redirect("/account#two-factor")
+    if not check_password(form.get("password") or "", user.password_hash):
+        flash(request, T("当前密码不正确"), "err")
+        return redirect("/account#two-factor")
+    step = TO.matching_step(secret, str(form.get("code") or "").strip(), TO.now())
+    if step is None:
+        flash(request, T("验证码无效、已过期或已使用。"), "err")
+        return redirect("/account#two-factor")
+    codes = TO.recovery_codes()
+    saved = db.execute(update(User).where(User.id == user.id, User.totp_secret_enc == "",
+        User.session_epoch == user.session_epoch, User.is_active.is_(True)).values(
+        totp_secret_enc=enc(secret), totp_recovery_hashes=json.dumps([TO.recovery_hash(code) for code in codes]),
+        totp_last_step=step, session_epoch=user.session_epoch + 1))
+    if not saved.rowcount:
+        flash(request, T("账号安全设置已改变，请重新登录。"), "err")
+        return redirect("/account")
+    db.commit()
+    db.refresh(user)
+    start_session(request, user)
+    audit(request, user.id, "totp_enabled")
+    return render(request, "totp_recovery.html", user, recovery_codes=codes)
+
+
 @app.get("/account", response_class=HTMLResponse)
 def account_page(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
     logs = list(db.scalars(select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.id.desc()).limit(50)))
-    return render(request, "account.html", user, logs=logs, ACTION_CN=ACTION_CN, keys=_available_ssh_keys(user.id))
+    pending = "" if user.totp_secret_enc else _pending_totp(request)
+    url = TO.uri(user.username, pending) if pending else ""
+    return render(request, "account.html", user, logs=logs, ACTION_CN=ACTION_CN, keys=_available_ssh_keys(user.id),
+                  totp_enabled=bool(user.totp_secret_enc), totp_qr=Markup(qr_svg.render(url)) if url else "",
+                  totp_secret=" ".join(pending[i:i + 4] for i in range(0, len(pending), 4)))
 
 
 @app.post("/account/ssh-keys")

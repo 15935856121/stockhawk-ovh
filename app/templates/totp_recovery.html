@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% from "_macros.html" import ic %}
+{% block title %}{{ _("二步验证恢复码") }}{% endblock %}
+{% block content %}
+<div class="pagehead"><h1>{{ ic("key") }} {{ _("二步验证恢复码") }}</h1></div>
+<section class="card auth-recovery">
+  <p>{{ _("把这 8 个恢复码存到安全的地方。每个码仅能使用一次，本页只显示一次。") }}</p>
+  <ul class="recovery-codes">
+  {% for code in recovery_codes %}<li><code data-recovery-code>{{ code }}</code></li>{% endfor %}
+  </ul>
+  <a class="btn primary" href="/account#two-factor">{{ _("返回账号与安全") }}</a>
+</section>
+{% endblock %}

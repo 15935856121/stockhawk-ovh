@@ -199,6 +199,8 @@ To customise compose (extra networks, logging…), put the changes in `docker-co
 
 ## Backup and restore
 
+Use **Account & security → Two-factor authentication** to enroll an authenticator and save the eight one-time recovery codes. If you lose access to the authenticator and the recovery codes, run `python -m app.cli reset-2fa` in the running service's environment. It disables two-factor authentication for the owner and signs out all devices.
+
 Before restoring a backup, run `python -m app.cli verify-backup <archive_or_dir>`. It checks SQLite integrity and verifies that the backed-up keys can be decrypted with the backup's `.env` or the current `SECRET_KEY`. It leaves the backup and live database untouched.
 
 All state lives in the install directory: `.env` (which contains `SECRET_KEY`) and `data/app.db`. **Always back up both together.** Without the matching `SECRET_KEY`, saved OVH keys cannot be decrypted.

@@ -195,6 +195,8 @@ ovh-sniper update          # 等同于 sudo /opt/ovh-sniper/update.sh
 
 ## 备份与恢复
 
+在「账号与安全 → 二步验证」绑定验证器并保存 8 个一次性恢复码。如果验证器和恢复码都无法使用，在服务的运行环境中执行 `python -m app.cli reset-2fa`。此命令会关闭所有者的二步验证，并让所有设备重新登录。
+
 恢复前可运行 `python -m app.cli verify-backup <archive_or_dir>`。它会检查 SQLite 完整性，并用备份内的 `.env` 或当前 `SECRET_KEY` 验证保存的密文能否解密。检查过程不会修改备份或正在运行的数据库。
 
 所有数据都在安装目录：`.env`（含 `SECRET_KEY`）和 `data/app.db`。**两者必须一起备份**，`SECRET_KEY` 不对就无法解密已保存的 OVH 密钥。

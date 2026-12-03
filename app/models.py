@@ -21,6 +21,9 @@ class User(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     # bumped on password change / "log out everywhere": every session cookie carrying an older epoch is rejected
     session_epoch: Mapped[int] = mapped_column(Integer, default=0)
+    totp_secret_enc: Mapped[str] = mapped_column(Text, default="")
+    totp_recovery_hashes: Mapped[str] = mapped_column(Text, default="")
+    totp_last_step: Mapped[int] = mapped_column(Integer, default=-1)
     last_login_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     last_login_ip: Mapped[str] = mapped_column(String(64), default="")
     lang: Mapped[str] = mapped_column(String(8), default="")   # "" = DEFAULT_LANG (en) | "en" | "zh"

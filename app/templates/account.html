@@ -27,6 +27,34 @@
     <p class="muted small" style="margin:12px 0 0">{{ _("怀疑密码泄露时：先修改密码，再到「OVH 密钥」页删除并在 OVH 控制台撤销对应的 API 令牌。") }}</p>
   </div>
 </div>
+<section class="card" id="two-factor">
+  <h2>{{ ic("safety-certificate") }} {{ _("二步验证") }}</h2>
+  {% if totp_enabled %}
+    <p>{{ _("已开启。登录时需输入动态码或一次性恢复码。") }}</p>
+  {% elif totp_qr %}
+    <div class="totp-enrollment">
+      <div class="totp-qr">{{ totp_qr }}</div>
+      <div>
+        <p>{{ _("用验证器扫描二维码，或手动输入密钥。") }}</p>
+        <code id="totp-secret">{{ totp_secret }}</code>
+        <form method="post" action="/account/totp/confirm" class="service-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="text" name="username" value="{{ user.username }}" autocomplete="username" hidden>
+          <label>{{ _("当前密码") }}<input type="password" name="password" autocomplete="current-password" required></label>
+          <label>{{ _("6 位动态码") }}<input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+                 autocomplete="one-time-code" required></label>
+          <button class="primary">{{ _("确认开启二步验证") }}</button>
+        </form>
+      </div>
+    </div>
+  {% else %}
+    <p class="muted">{{ _("开启后，密码验证通过还需要验证器动态码。") }}</p>
+    <form method="post" action="/account/totp/setup">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn">{{ _("启用二步验证") }}</button>
+    </form>
+  {% endif %}
+</section>
 <section class="card" id="ssh-keys">
   <h2>{{ ic("key") }} {{ _("常用 SSH 公钥保险箱") }}</h2>
   {% if keys %}

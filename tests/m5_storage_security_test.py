@@ -97,6 +97,61 @@ class StorageSecurityTest(unittest.TestCase):
                                        .order_by(TaskLog.id.desc()).limit(1)), "newest")
 
 
+    def test_totp_qr_enrollment_replay_and_single_use_recovery(self):
+        from fastapi.testclient import TestClient
+        from xml.etree import ElementTree
+        from app import cli, main as M, qr_svg, totp as TO
+        from app.security import hash_password
+
+        password = "S3cure-fixture-owner!"
+        instant = 1_800_000_000
+        with SessionLocal.begin() as db:
+            user = db.get(User, 1)
+            user.password_hash = hash_password(password)
+
+        def token(client, path):
+            return re.search(r'name="csrf"\s+value="([^"]+)"', client.get(path).text)[1]
+
+        def post(client, path, data, form):
+            return client.post(path, data={**data, "csrf": token(client, form)}, follow_redirects=False,
+                               headers={"Origin": "http://testserver"})
+
+        def login(client):
+            return post(client, "/login", {"username": "owner", "password": password}, "/login")
+
+        with TestClient(M.app) as client, patch.object(TO, "now", return_value=instant) as clock:
+            self.assertEqual(login(client).headers["location"], "/")
+            self.assertEqual(post(client, "/account/totp/setup", {}, "/account").status_code, 303)
+            enrollment = client.get("/account").text
+            secret = re.search(r'id="totp-secret">([^<]+)', enrollment)[1].replace(" ", "")
+            self.assertIn("<svg", enrollment)
+            self.assertEqual(ElementTree.fromstring(qr_svg.render(TO.uri("owner", secret))).tag,
+                             "{http://www.w3.org/2000/svg}svg")
+            code = TO.code(secret, instant // 30)
+            enrolled = post(client, "/account/totp/confirm", {"password": password, "code": code}, "/account")
+            self.assertEqual(enrolled.status_code, 200)
+            codes = re.findall(r'data-recovery-code>([A-Z2-7]{4}-[A-Z2-7]{4})</code>', enrolled.text)
+            self.assertEqual(len(set(codes)), 8)
+            self.assertNotIn(codes[0], client.get("/account").text)
+            client.cookies.clear()
+            self.assertEqual(login(client).headers["location"], "/login")
+            self.assertIn('action="/login/totp"', client.get("/login").text)
+            self.assertEqual(client.get("/account", follow_redirects=False).status_code, 303)
+            self.assertEqual(post(client, "/login/totp", {"code": code}, "/login").headers["location"], "/login")
+            self.assertEqual(post(client, "/login/totp", {"code": codes[0]}, "/login").headers["location"], "/")
+            client.cookies.clear()
+            login(client)
+            self.assertEqual(post(client, "/login/totp", {"code": codes[0]}, "/login").headers["location"], "/login")
+            clock.return_value = instant + 60
+            fresh = TO.code(secret, clock.return_value // 30)
+            self.assertEqual(post(client, "/login/totp", {"code": fresh}, "/login").headers["location"], "/")
+            self.assertEqual(cli.main(["reset-2fa", "--username", "owner"]), 0)
+            self.assertEqual(client.get("/account", follow_redirects=False).status_code, 303)
+            self.assertEqual(login(client).headers["location"], "/")
+        with SessionLocal() as db:
+            denied = db.scalar(select(func.count(AuditLog.id)).where(AuditLog.action == "totp_login_fail"))
+            self.assertEqual(denied, 2)
+
     def test_backup_verifier_reads_real_archives_and_detects_corrupt_ciphertext(self):
         from app import cli
         from app.db import engine

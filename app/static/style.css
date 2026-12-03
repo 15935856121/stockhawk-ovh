@@ -884,3 +884,15 @@ pre.log.flt-err .log-ln:not(.is-err){display:none}
 .quiet-hours .row{align-items:end;flex-wrap:wrap}
 .quiet-hours p{margin:0}
 #webhook-secret-fields{margin-top:var(--s3)}
+
+input[hidden]{display:none!important}
+.auth-totp,.auth-recovery{max-width:32rem;margin-inline:auto}
+.auth-totp form{display:grid;gap:var(--s3);margin-top:var(--s4)}
+.auth-totp button{justify-self:start}
+.totp-enrollment{display:grid;grid-template-columns:minmax(140px,190px) minmax(0,360px);gap:var(--s4);align-items:start}
+.totp-qr{width:100%;max-width:190px}
+.totp-qr svg{width:100%;height:auto;display:block}
+.totp-enrollment form{margin-top:var(--s3)}
+.recovery-codes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2);padding:0;list-style:none;margin:var(--s4) 0}
+.recovery-codes li{background:var(--subtle);padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--r)}
+@media(max-width:600px){.totp-enrollment{grid-template-columns:minmax(0,1fr)}}

@@ -63,6 +63,8 @@ def main(argv=None) -> int:
         p.add_argument("--password-stdin", action="store_true", help=T("从标准输入读取一行作为密码"))
     sub.add_parser("list-users", help=T("列出账号"))
     sub.add_parser("has-owner", help=T("已有账号则退出码 0，否则 1"))
+    reset_totp = sub.add_parser("reset-2fa", help=T("关闭所有者二步验证并让已登录设备失效"))
+    reset_totp.add_argument("--username", "-u")
     verify = sub.add_parser("verify-backup", help=T("只读核对 SQLite 备份和密文"))
     verify.add_argument("archive_or_dir")
     args = ap.parse_args(argv)
@@ -102,6 +104,20 @@ def main(argv=None) -> int:
             db.add(AuditLog(user_id=u.id, ip="cli", action="owner_created", detail=f"username={name}"))
             db.commit()
             print(T("✓ 已创建所有者账号 {0}，现在可以用浏览器登录。", name))
+            return 0
+        if args.cmd == "reset-2fa":
+            owners = select(User).where(User.is_admin.is_(True)).order_by(User.id)
+            if args.username:
+                owners = owners.where(User.username == args.username)
+            owner = db.scalars(owners).first()
+            if not owner:
+                print(T("没有找到匹配的所有者账号。"), file=sys.stderr)
+                return 1
+            owner.totp_secret_enc, owner.totp_recovery_hashes, owner.totp_last_step = "", "", -1
+            owner.session_epoch = (owner.session_epoch or 0) + 1
+            db.add(AuditLog(user_id=owner.id, ip="cli", action="totp_reset_cli", detail="via CLI"))
+            db.commit()
+            print(T("已关闭 {0} 的二步验证，所有设备需要重新登录。", owner.username))
             return 0
         if args.cmd == "reset-password":
             users = list(db.scalars(select(User).order_by(User.id)))
