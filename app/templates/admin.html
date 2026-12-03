@@ -12,17 +12,23 @@
     <h2>{{ ic("radar-chart") }} {{ _("库存轮询") }}</h2>
     {% if feeds %}<span class="muted small">{{ _("共 {0} 条共享订阅流", feeds|length) }}</span>{% endif %}
   </div>
+  <p class="muted small">{{ _("共享轮询节省 {0:.1f}%", poll_savings) }} · {{ _("OVH 限流 {0} 次", rate_limited_count) }}</p>
   <div class="tablewrap">{% if not feeds %}<div class="empty">{{ ic("cloud-server") }}{{ _("当前没有运行中的轮询") }}</div>{% else %}
-  <table class="t"><thead><tr><th>{{ _("区域") }}</th><th>{{ _("型号 / planCode") }}</th><th class="num">{{ _("订阅任务") }}</th><th>{{ _("页面查看") }}</th><th>{{ _("现货数") }}</th><th class="num">{{ _("间隔") }}</th><th class="num">{{ _("已轮询") }}</th><th class="num">{{ _("最近耗时") }}</th><th>{{ _("最近成功 / 错误") }}</th></tr></thead>
+  <table class="t"><thead><tr><th>{{ _("区域") }}</th><th>{{ _("型号 / planCode") }}</th><th class="num">{{ _("订阅任务") }}</th><th>{{ _("页面查看") }}</th><th>{{ _("现货数") }}</th><th>{{ _("轮询模式") }}</th><th class="num">{{ _("间隔") }}</th><th class="num">{{ _("已轮询") }}</th><th class="num">{{ _("最近耗时") }}</th><th class="num">P95</th><th>{{ _("最近成功 / 错误") }}</th></tr></thead>
   <tbody>{% for f in feeds %}<tr>
     <td><span class="tag gray">{{ f.endpoint }}</span></td>
     <td class="name">{% if f.name %}<b>{{ f.name }}</b> {% endif %}<code>{{ f.plan }}</code>{% if f.cpu %}<small>{{ f.cpu }}</small>{% endif %}</td>
     <td class="num">{{ f.subscribers }}</td>
     <td>{% if f.viewers %}<span class="tag cyan">{{ _("查看中") }}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
     <td>{% if f.in_stock is none %}<span class="muted">–</span>{% elif f.in_stock > 0 %}<span class="tag green">{{ f.in_stock }}</span>{% else %}<span class="tag gray">0</span>{% endif %}</td>
+    <td>{% if f.mode == 'hot' %}<span class="tag amber">{{ _("热加速") }}</span>
+      {% elif f.mode == 'backoff' %}<span class="tag red">{{ _("退避") }}</span>
+      {% else %}<span class="tag gray">{{ _("巡航") }}</span>{% endif %}
+      {% if f.rate_limited_count %}<small class="workspace-secondary muted">429 ×{{ f.rate_limited_count }}</small>{% endif %}</td>
     <td class="num">{{ f.interval }}s</td>
     <td class="num">{{ f.polls }}</td>
     <td class="num">{{ f.last_ms }}ms</td>
+    <td class="num">{{ f.p95_ms|string ~ "ms" if f.p95_ms is not none else "–" }}</td>
     <td class="small wrap">{% if f.error %}<span class="tag red">{{ f.error }}</span>{% elif f.last_ok %}{{ f.last_ok|lt }}{% else %}–{% endif %}</td>
   </tr>{% endfor %}</tbody></table>{% endif %}</div>
 </div>

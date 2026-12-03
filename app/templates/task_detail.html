@@ -52,11 +52,29 @@
     <summary><strong>{{ _("补货历史") }}</strong>{% if restocks %} <span class="muted">· {{ restocks[0].time|lt }}</span>{% endif %}</summary>
     <p class="muted small">{{ _("记录所选配置和机房从无货转为有货的时间，最多保留最近 {0} 条。", restock_limit) }}</p>
     {% if restocks %}
+      <div class="restock-overview">
+        <dl class="row">
+          <div><dt>{{ _("近 7 天补货") }}</dt><dd>{{ _("{0} 次", restock_stats.count) }}</dd></div>
+          <div><dt>{{ _("中位有货时长") }}</dt><dd>{{ _("{0} 秒", restock_stats.median_sec) if restock_stats.median_sec is not none else "–" }}</dd></div>
+          <div><dt>{{ _("最快售罄") }}</dt><dd>{{ _("{0} 秒", restock_stats.min_sec) if restock_stats.min_sec is not none else "–" }}</dd></div>
+        </dl>
+        <div class="restock-chart">
+          <p class="small muted">{{ _("按小时统计（{0}）", TZNAME) }}</p>
+          {% set top = restock_stats.hourly|max or 1 %}
+          <div class="restock-24h" role="img" aria-label="{{ _('近 7 天各小时补货次数') }}">
+          {% for n in restock_stats.hourly %}
+            <span title="{{ _('{0}:00 · {1} 次', loop.index0, n) }}"><i style="--bar:{{ 100 * n / top }}%"></i>{% if loop.index0 % 6 == 0 %}<small>{{ '%02d'|format(loop.index0) }}</small>{% endif %}</span>
+          {% endfor %}
+          </div>
+        </div>
+      </div>
       <div class="tablewrap"><table class="t">
-        <thead><tr><th>{{ _("检测时间") }}</th><th>{{ _("型号") }}</th><th>{{ _("配置") }}</th><th>{{ _("机房") }}</th><th>{{ _("库存") }}</th></tr></thead>
+        <thead><tr><th>{{ _("检测时间") }}</th><th>{{ _("型号") }}</th><th>{{ _("配置") }}</th><th>{{ _("机房") }}</th><th>{{ _("库存") }}</th><th>{{ _("有货时长") }}</th></tr></thead>
         <tbody>{% for item in restocks %}<tr>
           <td class="mono small">{{ item.time|lt }}</td><td><b>{{ item.model }}</b> <code class="pc">{{ item.plan }}</code></td>
-          <td>{{ item.ram }} · {{ item.disk }}</td><td>{{ item.datacenter }}</td><td>{{ item.status }}</td>
+          <td>{{ item.ram }} · {{ item.disk }}</td><td>{{ item.datacenter }}</td><td>{{ item.status }}{% if item.peak_status and item.peak != item.availability %}<small class="muted workspace-secondary">{{ _("峰值：{0}", item.peak_status) }}</small>{% endif %}</td>
+          <td>{{ _("{0} 秒", item.duration_sec) if item.duration_sec is defined and item.duration_sec is not none
+                 else (_("当前有货") if item.id is defined and not item.closed_at else "–") }}</td>
         </tr>{% endfor %}</tbody>
       </table></div>
     {% else %}<p class="muted small">{{ _("暂无检测到的补货记录。") }}</p>{% endif %}

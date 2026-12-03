@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import random
 import time
+from collections import deque
+from email.utils import parsedate_to_datetime
 
 import httpx
 
@@ -33,6 +37,12 @@ class Feed:
         self.last_ok = 0.0
         self.last_ms = 0
         self.task: asyncio.Task | None = None
+        self.hot_until = 0.0
+        self.backoff_sec = 0.0
+        self.rate_limited_count = 0
+        self.recent_ms: deque[int] = deque(maxlen=60)
+        self._last_stock_sig: tuple | None = None
+        self._failures = 0
 
     def alive(self) -> bool:
         return bool(self.subs) or time.time() < self.viewers_until
@@ -43,30 +53,80 @@ class Feed:
             cands.append(VIEWER_INTERVAL)
         return max(MIN_POLL_INTERVAL, min(cands) if cands else VIEWER_INTERVAL)
 
-    async def run(self):
-        url = f"{E.ENDPOINTS[self.endpoint]}/dedicated/server/datacenter/availabilities"
-        client = self.hub.client(self.endpoint)
-        while self.alive():
-            t0 = time.monotonic()
+    @property
+    def mode(self):
+        if self.backoff_sec:
+            return "backoff"
+        return "hot" if time.time() < self.hot_until else "cruise"
+
+    def effective_interval(self):
+        if self.backoff_sec:
+            return self.backoff_sec
+        if self.mode == "hot":
+            return MIN_POLL_INTERVAL
+        return max(MIN_POLL_INTERVAL, self.interval() * random.uniform(0.92, 1.08))
+
+    def _backoff(self, retry_after=None):
+        self._failures += 1
+        try:
+            seconds = float(retry_after)
+        except (ValueError, TypeError):
             try:
-                r = await client.get(url, params={"planCode": self.plan})
-                if r.status_code == 429:
-                    wait = float(r.headers.get("Retry-After") or 5)
-                    self.error = T("OVH 限流 429，等待 {0:.0f}s", wait)
-                    await asyncio.sleep(wait)
-                    continue
-                r.raise_for_status()
-                self.data, self.error, self.last_ok = r.json(), None, time.time()
-            except Exception as e:
-                self.error = f"{type(e).__name__}: {e}"
-            self.last_ms = int((time.monotonic() - t0) * 1000)
-            self.hub.requests += 1
-            self.version += 1
-            for _, ev in list(self.subs.values()):
-                ev.set()
-            await asyncio.sleep(max(0.0, self.interval() - (time.monotonic() - t0)))
-        if self.hub.feeds.get((self.endpoint, self.plan)) is self:
-            self.hub.feeds.pop((self.endpoint, self.plan), None)
+                seconds = parsedate_to_datetime(retry_after).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError, AttributeError):
+                seconds = 0
+        if not math.isfinite(seconds) or seconds <= 0:
+            seconds = max(MIN_POLL_INTERVAL, self.backoff_sec * 2)
+        self.backoff_sec = min(60, max(MIN_POLL_INTERVAL, seconds))
+
+    async def poll_once(self, client):
+        url = f"{E.ENDPOINTS[self.endpoint]}/dedicated/server/datacenter/availabilities"
+        started = time.monotonic()
+        self.hub.requests += 1
+        self.hub.logical_polls += max(1, len(self.subs))
+        try:
+            response = await client.get(url, params={"planCode": self.plan})
+            if response.status_code == 429:
+                self.rate_limited_count += 1
+                self.hub.rate_limited_count += 1
+                self._backoff(response.headers.get("Retry-After"))
+                self.error = T("OVH 限流 429，等待 {0:.0f}s", self.backoff_sec)
+            else:
+                response.raise_for_status()
+                data = response.json()
+                if not isinstance(data, list):
+                    raise ValueError("Invalid OVH availability response")
+                sig = tuple(sorted((entry.get("fqn") or "", dc.get("datacenter") or "", dc.get("availability") or "")
+                                   for entry in data for dc in entry.get("datacenters") or []))
+                now = time.time()
+                if self._last_stock_sig is not None and sig != self._last_stock_sig:
+                    self.hot_until = now + 180
+                self._last_stock_sig = sig
+                self.data, self.error, self.last_ok = data, None, now
+                self.backoff_sec, self._failures = 0.0, 0
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
+            if self._failures or self.backoff_sec:
+                self._backoff()
+            else:
+                self._failures += 1
+            self.error = f"{type(exc).__name__}: {exc}"
+        self.last_ms = int((time.monotonic() - started) * 1000)
+        self.recent_ms.append(self.last_ms)
+        self.version += 1
+        for _, wake in list(self.subs.values()):
+            wake.set()
+
+    async def run(self):
+        client = self.hub.client(self.endpoint)
+        try:
+            while self.alive():
+                started = time.monotonic()
+                await self.poll_once(client)
+                delay = self.effective_interval()
+                await asyncio.sleep(delay if self.backoff_sec else max(0, delay - (time.monotonic() - started)))
+        finally:
+            if self.hub.feeds.get((self.endpoint, self.plan)) is self:
+                self.hub.feeds.pop((self.endpoint, self.plan), None)
 
 
 class PollHub:
@@ -74,6 +134,8 @@ class PollHub:
         self.feeds: dict[tuple, Feed] = {}
         self._clients: dict[str, httpx.AsyncClient] = {}
         self.requests = 0
+        self.logical_polls = 0
+        self.rate_limited_count = 0
 
     def client(self, endpoint: str) -> httpx.AsyncClient:
         c = self._clients.get(endpoint)
@@ -124,13 +186,19 @@ class PollHub:
                     1 for e in f.data for d in (e.get("datacenters") or [])
                     if E.stock_available(d.get("availability"))
                 )
+            latest = sorted(f.recent_ms)
             out.append({
+                "mode": f.mode, "p95_ms": latest[math.ceil(.95 * len(latest)) - 1] if latest else None,
+                "rate_limited_count": f.rate_limited_count,
                 "endpoint": f.endpoint, "plan": f.plan, "subscribers": len(f.subs),
                 "viewers": time.time() < f.viewers_until, "interval": f.interval(),
                 "polls": f.version, "last_ms": f.last_ms, "last_ok": f.last_ok or None,
                 "in_stock": in_stock, "error": f.error,
             })
         return out
+
+    def savings(self):
+        return 100 * (1 - self.requests / self.logical_polls) if self.logical_polls else 0.0
 
     async def close(self):
         for c in self._clients.values():

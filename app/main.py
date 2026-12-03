@@ -798,11 +798,13 @@ async def api_catalog(endpoint: str = "ovh-eu", subsidiary: str = "IE", type: st
 
 
 @app.get("/api/plan")
-async def api_plan(endpoint: str, subsidiary: str, type: str, plan: str, user: User = Depends(require_user)):
+async def api_plan(endpoint: str, subsidiary: str, type: str, plan: str,
+                   user: User = Depends(require_user), db: Session = Depends(get_db)):
     cat = await asyncio.to_thread(get_catalog, endpoint, subsidiary, type)
     d = plan_detail(cat, plan)
     if not d:
         return JSONResponse({"error": T("目录中没有该 planCode")}, status_code=404)
+    d["restockMedianSec"] = RH.summarize(RH.plan_history(db, user.id, endpoint, plan), TZ)["median_sec"]
     return d
 
 
@@ -1352,8 +1354,9 @@ def task_detail(tid: int, request: Request, user: User = Depends(require_user), 
     t = _task_or_404(db, user, tid)
     orders = list(db.scalars(select(Order).where(Order.task_id == tid).order_by(Order.id.desc()).limit(50)))
     tg_ok, tg_why = tg_status(db, user.id) if t.notify_only else (True, "")
+    restocks = RH.read(db, tid)
     return render(request, "task_detail.html", user, t=t, live=manager.state(tid), orders=orders, plans=nice_plans(t),
-                  restocks=RH.read(db, tid), restock_limit=RH.LIMIT, TG_OK=tg_ok, TG_WHY=tg_why)
+                  restocks=restocks, restock_stats=RH.summarize(restocks, TZ), restock_limit=RH.LIMIT, TG_OK=tg_ok, TG_WHY=tg_why)
 
 
 def _task_start_error(db, task):
@@ -2354,7 +2357,8 @@ def admin_page(request: Request, user: User = Depends(require_admin), db: Sessio
     tracking_orders = db.scalar(select(func.count(Order.id)).where(Order.kind == "order", Order.track_state == "tracking")) or 0
     total_orders = db.scalar(select(func.count(Order.id)).where(Order.kind == "order")) or 0
     return render(request, "admin.html", user, users=users, counts=counts, running=running, audits=audits, names=names,
-                  feeds=feed_rows, total_requests=hub.requests, tracking_orders=tracking_orders, total_orders=total_orders)
+                  feeds=feed_rows, total_requests=hub.requests, tracking_orders=tracking_orders, total_orders=total_orders,
+                  poll_savings=hub.savings(), rate_limited_count=hub.rate_limited_count)
 
 
 @app.get("/healthz")

@@ -73,6 +73,7 @@
   </div>
   <div class="optgrid">
     <label class="optcard" id="prebuildcard"><input type="checkbox" class="vh" role="switch" name="prebuild" id="prebuild" {% if t.prebuild and pm in ("order","pay") %}checked{% endif %}><div class="tx"><b>{{ ic("thunderbolt") }} {{ _("快速通道") }}</b><span>{{ _("提前建好购物车，有货直接结账（省 1-3 秒）；需要该型号同时指定内存和硬盘，只预览模式下不生效") }}</span></div><span class="tr"></span></label>
+    <p id="fast-restock-hint" class="muted small" hidden>{{ _("所选型号近期有货时间通常不到 20 秒。可开启预建购物车提速。") }}</p>
     <label class="optcard plain" id="cooldowncard" {% if pm!="notify" %}hidden{% endif %}><div class="tx"><b>{{ ic("clock-circle") }} {{ _("提醒冷却（分钟）") }}</b><span>{{ _("同一型号补货时立刻提醒；售罄后再补货会再次提醒，但两次提醒至少间隔这么久（0 = 不限）") }}</span></div><input type="number" name="alert_cooldown" min="0" max="1440" step="1" value="{{ t.alert_cooldown if t.alert_cooldown is not none else 10 }}" aria-label="{{ _("提醒冷却（分钟）") }}"></label>
   </div>
   <div class="warn small" id="realwarn" style="display:none;margin-top:10px">{{ ic("warning") }} <span id="realwarn_t"></span></div>
@@ -102,13 +103,25 @@ const DCL = {{ DC_LABEL|tojson }};
 const INIT = {plans: {{ plans|tojson }}, extras: {{ (t.extra_addons or "")|tojson }}.split(',').filter(Boolean)};
 const $ = id => document.getElementById(id);
 let details = {}, currency = '€';
-const SEL = new TaskSelection(INIT.plans, () => { sb.render(); tray.render(); schedulePrice(); });
+let restockHintRequest = 0;
+async function updateRestockHint() {
+  const request = ++restockHintRequest;
+  const hint = $('fast-restock-hint');
+  hint.hidden = true;
+  if (!['order', 'pay'].includes(payMode()) || $('prebuild').checked || !SEL.items.length) return;
+  const plans = await Promise.allSettled(SEL.items.map(detail));
+  if (request === restockHintRequest) hint.hidden = !plans.some(result => {
+    const median = result.status === 'fulfilled' ? result.value?.restockMedianSec : null;
+    return median != null && median < 20;
+  });
+}
+const SEL = new TaskSelection(INIT.plans, () => { sb.render(); tray.render(); schedulePrice(); updateRestockHint(); });
 const sb = new StockBrowser({select: true, storageKey: 'ovhsn.taskpick.v1', subs: {{ SUBSIDIARIES|tojson }}, mine: {{ (mine or [])|tojson }},
   selection: SEL, keepContext: true, fxId: 'stockfx', initialPlans: INIT.plans,
   onCatalog: (d, err) => { if (!d) { $('catinfo').textContent = T('目录加载失败: ') + ((err && err.error) || ''); return; }
     currency = d.currency === 'EUR' ? '€' : d.currency + ' '; details = {};
     $('catinfo').textContent = T('· 共 {0} 个型号（{1}，价格不含税）', d.count, d.currency); tray.render(); },
-  onContext: () => { autoVat(); details = {}; tray.render(); schedulePrice(); }});
+  onContext: () => { autoVat(); details = {}; tray.render(); schedulePrice(); updateRestockHint(); }});
 async function detail(p){
   const k = p.type + ':' + p.planCode; if (k in details) return details[k];
   details[k] = (async () => { const r = await fetch('/api/plan?'+new URLSearchParams({endpoint:$('endpoint').value, subsidiary:$('subsidiary').value, type:p.type, plan:p.planCode})); return r.ok ? r.json() : null; })();
@@ -195,7 +208,9 @@ const dr = () => { const m = payMode(), n = m === 'notify', real = m === 'order'
   $('prebuildcard').classList.toggle('off', !real && !n);
   $('cooldowncard').hidden = !n;
   if ($('tgwarn')) $('tgwarn').hidden = !n;
+  updateRestockHint();
 };
+$('prebuild').addEventListener('change', updateRestockHint);
 document.querySelectorAll('input[name=pay_mode]').forEach(r => r.addEventListener('change', dr)); dr();
 const VAT = {{ VAT_TABLE|tojson }};
 let vatTouched = false; $('vat_rate').addEventListener('input', () => vatTouched = true);
