@@ -68,6 +68,11 @@ class NotifySetting(Base):
     telegram_token_enc: Mapped[str] = mapped_column(Text, default="")
     telegram_chat_id: Mapped[str] = mapped_column(String(64), default="")
     webhook_url_enc: Mapped[str] = mapped_column(Text, default="")
+    webhook_format: Mapped[str] = mapped_column(String(24), default="generic")
+    webhook_secret_enc: Mapped[str] = mapped_column(Text, default="")
+    quiet_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    quiet_start: Mapped[str] = mapped_column(String(8), default="00:30")
+    quiet_end: Mapped[str] = mapped_column(String(8), default="07:30")
     notify_stock: Mapped[bool] = mapped_column(Boolean, default=True)      # 有货通知
     notify_order: Mapped[bool] = mapped_column(Boolean, default=True)      # 提交订单通知
     notify_paid: Mapped[bool] = mapped_column(Boolean, default=True)       # 付款通知

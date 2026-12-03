@@ -58,15 +58,19 @@ def check_url(url: str) -> str | None:
         return str(e)
 
 
-def post_json(url: str, payload: dict, timeout: float = 10) -> httpx.Response:
+def post_json(url: str, payload: dict, timeout: float = 10, *,
+              headers: dict[str, str] | None = None) -> httpx.Response:
     """POST to a vetted public URL, connecting to the IP that was checked (no DNS-rebinding window),
     with TLS verified against the original host name and redirects disabled."""
     scheme, host, port, ip = resolve_public(url)
     u = urlsplit(url.strip())
     netloc_ip = f"[{ip}]" if ":" in ip else ip
     pinned = urlunsplit((scheme, f"{netloc_ip}:{port}", u.path or "/", u.query, ""))
-    headers = {"Host": host if port in (80, 443) else f"{host}:{port}", "User-Agent": "ovh-sniper-web/1.4"}
+    authority = f"[{host}]" if ":" in host else host
+    safe_headers = {key: value for key, value in (headers or {}).items() if key.lower() in ("authorization", "priority")}
+    safe_headers.update(Host=authority if port in (80, 443) else f"{authority}:{port}",
+                        **{"User-Agent": "ovh-sniper-web/1.4"})
     ext = {"sni_hostname": host} if scheme == "https" else {}
-    with httpx.Client(timeout=timeout, follow_redirects=False) as c:
-        req = c.build_request("POST", pinned, json=payload, headers=headers, extensions=ext)
+    with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as c:
+        req = c.build_request("POST", pinned, json=payload, headers=safe_headers, extensions=ext)
         return c.send(req)

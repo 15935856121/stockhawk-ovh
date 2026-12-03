@@ -32,7 +32,8 @@ from . import ovh_engine as E
 from .catalog import cur_symbol, find_plan_successors, get_catalog, plan_detail, plan_summaries
 from .db import Base, SessionLocal, auto_migrate, engine, get_db
 from .models import AppSetting, AuditLog, Credential, NotifySetting, Order, Task, TaskLog, User, UserSshKey, plan_price_cap, task_plans, utcnow
-from .notify import CATEGORIES, CATEGORY_HELP, send_test as notify_send_test
+from .notify import (CATEGORIES, CATEGORY_HELP, WEBHOOK_FORMATS, ntfy_destination,
+                     valid_clock_time, send_test as notify_send_test)
 from .netguard import check_url
 from .tracker import tracker, check_order, requeue_unverified_deliveries
 from .poller import fetch_once, hub, public_inventory
@@ -762,8 +763,13 @@ def notify_page(request: Request, user: User = Depends(require_user), db: Sessio
             "cats": {k: (getattr(ns, f"notify_{k}") if ns else True) for k in CATEGORIES},
             "debounce": (ns.stock_debounce if ns and ns.stock_debounce is not None else 600) // 60,
             "lang": (ns.lang or "") if ns else "", "order_watch": OW.settings(db, user.id),
-            "service_watch": SW.settings(db, user.id)}
-    return render(request, "notify.html", user, n=view, CATEGORIES=CATEGORIES, CATEGORY_HELP=CATEGORY_HELP)
+            "service_watch": SW.settings(db, user.id),
+            "webhook_format": (ns.webhook_format or "generic") if ns else "generic",
+            "webhook_secret_set": bool(ns and ns.webhook_secret_enc),
+            "quiet_enabled": bool(ns and ns.quiet_enabled), "quiet_start": ns.quiet_start if ns else "00:30",
+            "quiet_end": ns.quiet_end if ns else "07:30"}
+    return render(request, "notify.html", user, n=view, CATEGORIES=CATEGORIES, CATEGORY_HELP=CATEGORY_HELP,
+                  WEBHOOK_FORMATS=WEBHOOK_FORMATS)
 
 
 def _mask_url(u: str) -> str:
@@ -778,22 +784,53 @@ async def notify_save(request: Request, user: User = Depends(require_user), db: 
     form = await form_csrf(request)
     ns = db.get(NotifySetting, user.id) or NotifySetting(user_id=user.id)
     db.add(ns)
+    current_format = ns.webhook_format or "generic"
+    adapter = form.get("webhook_format", current_format)
+    secret = (form.get("webhook_secret") or "").strip()
+    if adapter not in WEBHOOK_FORMATS:
+        flash(request, T("请选择有效的 Webhook 格式。"), "err")
+        return redirect("/notify")
+    if secret and (adapter not in ("feishu", "ntfy") or len(secret) > 1024 or not secret.isprintable()):
+        flash(request, T("Webhook 密钥无效，请检查格式和内容。"), "err")
+        return redirect("/notify")
+    if form.get("quiet_present") == "1":
+        quiet_start, quiet_end = form.get("quiet_start"), form.get("quiet_end")
+        if not valid_clock_time(quiet_start) or not valid_clock_time(quiet_end):
+            flash(request, T("免打扰时间须为有效的 24 小时制时间。"), "err")
+            return redirect("/notify")
+        ns.quiet_enabled = bool(form.get("quiet_enabled"))
+        ns.quiet_start, ns.quiet_end = quiet_start, quiet_end
     tok, hook = (form.get("tg_token") or "").strip(), (form.get("webhook") or "").strip()
     if tok:
         if not re.fullmatch(r"\d{5,16}:[\w-]{20,80}", tok):
             flash(request, T("Telegram Bot Token 格式不对（应形如 123456:ABC-DEF…）"), "err")
             return redirect("/notify")
         ns.telegram_token_enc = enc(tok)
+    previous_hook = dec(ns.webhook_url_enc)
     if hook:
         err = await asyncio.to_thread(check_url, hook)
         if err or len(hook) > 1000:
             flash(request, T("Webhook 地址不可用：{0}（只允许公网 http(s) 地址）", err or T("太长")), "err")
             return redirect("/notify")
         ns.webhook_url_enc = enc(hook)
+    effective_hook = hook or previous_hook
+    if adapter == "ntfy" and effective_hook and not form.get("clear_hook"):
+        try:
+            ntfy_destination(effective_hook)
+        except ValueError:
+            flash(request, T("ntfy 地址必须包含有效的主题。"), "err")
+            return redirect("/notify")
+    ns.webhook_format = adapter
+    if adapter != current_format or form.get("clear_webhook_secret") or (
+        hook and urlsplit(hook)[:2] != urlsplit(previous_hook)[:2]
+    ):
+        ns.webhook_secret_enc = ""
+    if secret:
+        ns.webhook_secret_enc = enc(secret)
     if form.get("clear_tg"):
         ns.telegram_token_enc = ""
     if form.get("clear_hook"):
-        ns.webhook_url_enc = ""
+        ns.webhook_url_enc = ns.webhook_secret_enc = ""
     chat = (form.get("tg_chat") or "").strip()
     if chat and not re.fullmatch(r"-?\d{1,20}|@[A-Za-z0-9_]{5,32}", chat):
         flash(request, T("Chat ID 应为数字（群组为负数）或 @频道名"), "err")

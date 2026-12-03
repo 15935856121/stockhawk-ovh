@@ -12,7 +12,7 @@
   <div class="stat">
     <div class="k">{{ ic("api") }} Webhook</div>
     <div class="v" style="font-size:18px">{{ _("已配置") if n.webhook else _("未配置") }}</div>
-    <div class="d mono">{{ n.webhook or _("支持 Bark / 飞书 / 企微中转") }}</div>
+    <div class="d mono">{{ n.webhook or _("支持原生 Webhook 格式") }}</div>
   </div>
   <div class="stat">
     <div class="k">{{ ic("bell") }} {{ _("已开启类别") }}</div>
@@ -38,10 +38,23 @@
     {% if n.tg_token %}<label class="check" style="margin-top:10px"><input type="checkbox" name="clear_tg"> {{ _("清除 Telegram Token") }}</label>{% endif %}
   </div>
   <div class="card">
-    <h2>{{ ic("api") }} {{ _("通用 Webhook") }} {% if n.webhook %}<span class="tag green">{{ _("已配置") }}</span>{% endif %}</h2>
-    <p class="sub">{{ _("以 JSON POST：") }}<code>{"event","category","title","text","link","data"}</code>{{ _("，可接 Bark、企业微信/飞书/钉钉中转、自建服务。只允许公网地址。") }}</p>
+    <h2>{{ ic("api") }} Webhook {% if n.webhook %}<span class="tag green">{{ _("已配置") }}</span>{% endif %}</h2>
+    {% set format_names = {'generic': _('通用 JSON'), 'bark': 'Bark', 'feishu': _('飞书'), 'wecom': _('企业微信'), 'discord': 'Discord', 'ntfy': 'ntfy'} %}
+    <label>{{ _("Webhook 格式") }}
+      <select name="webhook_format" id="webhook-format">
+        {% for format in WEBHOOK_FORMATS %}<option value="{{ format }}"{% if format == n.webhook_format %} selected{% endif %}>{{ format_names[format] }}</option>{% endfor %}
+      </select>
+    </label>
+    <p class="muted small" id="webhook-format-help"></p>
     <label>Webhook URL {% if n.webhook %}<span class="hint">{{ _("当前") }} {{ n.webhook }}</span>{% endif %}
       <input name="webhook" placeholder="{{ _('留空保持不变') if n.webhook else 'https://...' }}"></label>
+    <div id="webhook-secret-fields" {% if n.webhook_format not in ('feishu', 'ntfy') %}hidden{% endif %}>
+      <label>{{ _("Webhook 密钥（可选）") }}
+        <input name="webhook_secret" type="password" autocomplete="new-password" maxlength="1024"
+               placeholder="{{ _('留空保持不变') if n.webhook_secret_set else '' }}">
+      </label>
+      {% if n.webhook_secret_set %}<label class="check"><input type="checkbox" name="clear_webhook_secret"> {{ _("清除 Webhook 密钥") }}</label>{% endif %}
+    </div>
     {% if n.webhook %}<label class="check" style="margin-top:10px"><input type="checkbox" name="clear_hook"> {{ _("清除 Webhook") }}</label>{% endif %}
   </div>
 </div>
@@ -66,6 +79,16 @@
       <option value="zh" {{ 'selected' if n.lang == 'zh' }}>{{ _("中文") }}</option>
     </select> <span class="hint">{{ _("Telegram / Webhook 消息使用的语言") }}</span></label>
   </div>
+  <div class="quiet-hours">
+    <input type="hidden" name="quiet_present" value="1">
+    <label class="check"><input type="checkbox" name="quiet_enabled" {% if n.quiet_enabled %}checked{% endif %}>{{ _("每日免打扰") }}</label>
+    <div class="row">
+      <label>{{ _("开始时间") }}<input type="time" name="quiet_start" value="{{ n.quiet_start }}" required></label>
+      <label>{{ _("结束时间") }}<input type="time" name="quiet_end" value="{{ n.quiet_end }}" required></label>
+      <span class="muted small">{{ TZNAME }}</span>
+    </div>
+    <p class="muted small">{{ _("免打扰期间暂停普通提醒，Telegram 静音投递重要变更，待付款与紧急告警照常发送。") }}</p>
+  </div>
   <input type="hidden" name="order_watch_present" value="1">
   <div class="row" style="margin-top:14px">
     <label class="check"><input type="checkbox" name="order_watch_enabled" {% if n.order_watch.enabled %}checked{% endif %}>{{ _("OVH 订单状态更新") }}</label>
@@ -88,4 +111,27 @@
   <div class="row" style="margin-top:14px"><button class="primary">{{ _("保存设置") }}</button><span class="muted small">{{ _("「测试」按钮会先使用已保存的配置发送，改动后请先保存") }}</span></div>
 </div>
 </form>
+<script nonce="{{ csp_nonce }}">
+(() => {
+  const format = document.getElementById('webhook-format');
+  const secret = document.getElementById('webhook-secret-fields');
+  const help = document.getElementById('webhook-format-help');
+  const tips = {
+    generic: T('沿用通用 JSON 消息格式，只允许公网地址。'),
+    bark: T('填写带有设备密钥的 Bark 推送地址。'),
+    feishu: T('填写飞书自定义机器人的 Webhook 地址，启用签名时请同时填写签名密钥。'),
+    wecom: T('填写企业微信群机器人的 Webhook 地址。'),
+    discord: T('填写 Discord 频道的 Webhook 地址。'),
+    ntfy: T('填写含主题的 ntfy 地址。私有主题可填写 Bearer Token。'),
+  };
+  const update = () => {
+    const supported = ['feishu', 'ntfy'].includes(format.value);
+    secret.hidden = !supported;
+    secret.querySelectorAll('input').forEach(input => input.disabled = !supported);
+    help.textContent = tips[format.value] || '';
+  };
+  format.addEventListener('change', update);
+  update();
+})();
+</script>
 {% endblock %}
