@@ -118,8 +118,51 @@
     }
   }
 
+  function renderLedger() {
+    const ledger = data.ledger;
+    const panel = root.querySelector('[data-fleet-ledger]');
+    panel.hidden = !ledger || !data.rows.length;
+    if (panel.hidden) return;
+    const lines = ledger.monthly.map(line => [line.endpoint, money.format(line.monthly) + ' ' + line.currency]);
+    if (ledger.monthlyCny != null)
+      lines.push([T('人民币月均估算'), '¥' + money.format(ledger.monthlyCny)]);
+    const summary = node('dl', null, 'fleet-mrr');
+    for (const [title, value] of lines) {
+      const item = node('div');
+      item.append(node('dt', title), node('dd', value));
+      summary.append(item);
+    }
+    const incomplete = [];
+    if (ledger.missingPrice) incomplete.push(T('{0} 台缺少价格', ledger.missingPrice));
+    if (ledger.partialPrice) incomplete.push(T('{0} 台只有部分报价', ledger.partialPrice));
+    if (ledger.missingExchange.length) incomplete.push(T('暂无汇率：{0}', ledger.missingExchange.join(', ')));
+    const total = root.querySelector('[data-fleet-mrr]');
+    total.replaceChildren(summary);
+    if (incomplete.length) total.append(node('p', incomplete.join(' · '), 'small muted'));
+
+    const due = root.querySelector('[data-fleet-calendar]');
+    due.replaceChildren(...ledger.upcoming.map(row => {
+      const link = node('a', row.alias || row.name);
+      link.href = row.url;
+      link.dataset.private = '';
+      const tr = node('tr');
+      const charge = row.amount == null ? '–' : money.format(row.amount) + ' ' + row.currency;
+      const mode = node('span', row.mode === 'automatic' ? T('自动扣款') : T('需手动续费'),
+        'tag ' + (row.mode === 'automatic' ? 'gray' : 'amber'));
+      tr.append(node('td', row.expiration, 'mono'), node('td', link), node('td', mode),
+        node('td', charge + (row.partial ? ' · ' + T('部分报价') : ''), 'num'));
+      return tr;
+    }));
+    const totals = Object.entries(ledger.upcomingTotals).map(([currency, amount]) => money.format(amount) + ' ' + currency);
+    root.querySelector('[data-fleet-due-count]').textContent = T('（{0} 台）', ledger.upcoming.length);
+    root.querySelector('[data-fleet-cashflow]').textContent = totals.length ? T('已知应付合计：{0}', totals.join(' · '))
+      : (ledger.upcoming.length ? T('暂无可核对的续费报价。') : T('未来 30 天没有待续费服务。'));
+    due.closest('.tablewrap').hidden = ledger.upcoming.length === 0;
+  }
+
   function show(payload) {
     data = payload;
+    renderLedger();
     const current = region.value;
     region.replaceChildren(region.options[0], ...[...new Set(data.rows.map(row => row.endpoint))].sort().map(endpoint => {
       const option = node('option', endpoint);

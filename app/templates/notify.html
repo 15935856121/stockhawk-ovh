@@ -72,6 +72,19 @@
     <label class="check"><input type="checkbox" name="order_watch_expired" {% if n.order_watch.expired %}checked{% endif %}>{{ _("包含过期未付款") }}</label>
   </div>
   <p class="muted small">{{ _("跟踪账户近 30 天的订单，包括手动下单、审核、交付和取消。首次同步只建立记录。") }}</p>
+  <input type="hidden" name="service_watch_present" value="1">
+  <div class="optgrid">
+    <label class="optcard">
+      <input type="checkbox" class="vh" role="switch" name="service_watch_Due" {% if n.service_watch.due %}checked{% endif %}>
+      <div class="tx"><b>{{ ic("clock-circle") }} {{ _("手动续费到期预警") }}</b><span>{{ _("手动续费的独服与 VPS 提前 14、7、3、1 天提醒。") }}</span></div>
+      <span class="tr"></span>
+    </label>
+    <label class="optcard">
+      <input type="checkbox" class="vh" role="switch" name="service_watch_health" {% if n.service_watch.health %}checked{% endif %}>
+      <div class="tx"><b>{{ ic("safety-certificate") }} {{ _("服务器故障、限速与维护提醒") }}</b><span>{{ _("每 30 分钟检查服务状态、公网流量限速和机房计划维护。") }}</span></div>
+      <span class="tr"></span>
+    </label>
+  </div>
   <div class="row" style="margin-top:14px"><button class="primary">{{ _("保存设置") }}</button><span class="muted small">{{ _("「测试」按钮会先使用已保存的配置发送，改动后请先保存") }}</span></div>
 </div>
 </form>

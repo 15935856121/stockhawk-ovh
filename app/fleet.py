@@ -1,9 +1,13 @@
 """Account-scoped read model for the dedicated-server and VPS fleet."""
 import asyncio
+from collections import defaultdict
+import datetime as dt
+from decimal import Decimal
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
@@ -14,6 +18,7 @@ from . import ovh_engine as E
 from . import ovh_views as OV
 from . import server_aliases as SA
 from . import service_details as SD
+from .config import APP_TZ
 from .i18n import T, get_lang, lang_scope
 from .models import Credential
 from .worker import load_creds
@@ -31,6 +36,69 @@ def months(period):
     return int(match[1]) * (12 if match[2] == "Y" else 1) if match else None
 
 
+def monthly_amount(price, period):
+    quoted_months = months(price.get("duration")) or months(period)
+    amount = price.get("amount")
+    return Decimal(str(amount)) / quoted_months if amount is not None and quoted_months else None
+
+
+def renewal_due(row):
+    price = row.get("price") or {}
+    recurring = monthly_amount(price, row.get("period"))
+    billing_months = months(row.get("period")) or months(price.get("duration"))
+    return recurring * billing_months if recurring is not None and billing_months else None
+
+
+def cost_ledger(rows, today=None):
+    today = today if today is not None else dt.datetime.now(ZoneInfo(APP_TZ)).date()
+    horizon = today + dt.timedelta(days=30)
+    grouped = defaultdict(Decimal)
+    due_totals = defaultdict(Decimal)
+    upcoming = []
+    unknown = partial = 0
+    for row in rows:
+        if row.get("cancelling"):
+            continue
+        price = row.get("price") or {}
+        currency = price.get("currency")
+        amount = monthly_amount(price, row.get("period"))
+        if amount is None or not currency:
+            unknown += 1
+        else:
+            grouped[row["endpoint"], currency] += amount
+            partial += int(bool(price.get("partial")))
+        if row.get("mode") not in ("automatic", "manual"):
+            continue
+        try:
+            expiration = dt.date.fromisoformat((row.get("expiration") or "")[:10])
+        except ValueError:
+            continue
+        if today <= expiration <= horizon:
+            due = renewal_due(row)
+            if due is not None and currency:
+                due_totals[currency] += due
+            upcoming.append({
+                "name": row["name"], "alias": row.get("alias") or "", "endpoint": row["endpoint"],
+                "expiration": expiration.isoformat(), "mode": row["mode"], "currency": currency,
+                "amount": float(due) if due is not None else None, "partial": bool(price.get("partial")),
+                "url": row["url"] + "/renewal",
+            })
+    monthly = []
+    cny = Decimal(0)
+    unknown_fx = []
+    for (endpoint, currency), amount in sorted(grouped.items()):
+        rate = FX.rate_nowait(currency).get("rate")
+        if rate is None:
+            unknown_fx.append(currency)
+        else:
+            cny += amount * Decimal(str(rate))
+        monthly.append({"endpoint": endpoint, "currency": currency, "monthly": float(amount)})
+    upcoming.sort(key=lambda row: (row["expiration"], row["name"]))
+    return {"monthly": monthly, "monthlyCny": float(cny) if len(unknown_fx) < len(monthly) else None,
+            "missingPrice": unknown, "partialPrice": partial, "missingExchange": sorted(set(unknown_fx)),
+            "upcoming": upcoming, "upcomingTotals": {key: float(amount) for key, amount in sorted(due_totals.items())}}
+
+
 def asset(endpoint, kind, row, renewal):
     name = row["name"]
     ips = [address for address in [row.get("ip"), *(row.get("ips") or [])] if address]
@@ -39,8 +107,8 @@ def asset(endpoint, kind, row, renewal):
     legacy = (row.get("serviceInfo") or {}).get("renew") or {}
     mode = renewal.get("mode") or {True: "automatic", False: "manual"}.get(legacy.get("automatic"), "")
     period = renewal.get("period") or (f"P{legacy['period']}M" if legacy.get("period") else "")
-    price_months = months(price.get("duration")) or months(period)
-    monthly = price["amount"] / price_months if price.get("amount") is not None and price_months else None
+    amount = monthly_amount(price, period)
+    monthly = float(amount) if amount is not None else None
     currency = price.get("currency")
     rate = FX.rate_nowait(currency)["rate"] if monthly is not None and currency else None
     return {"kind": kind, "endpoint": endpoint, "name": name,
@@ -147,7 +215,7 @@ def view(db, user_id):
         summaries = HW.comparison_summaries(db, user_id, endpoint, full_servers or raw, entry["billing"])
         rows.extend({**row, "alias": aliases.get(row["name"], ""), "comparison": summaries.get(row["name"])}
                     for row in assets)
-    return {"rows": rows, "notices": notices, "loading": loading}
+    return {"rows": rows, "notices": notices, "loading": loading, "ledger": cost_ledger(rows)}
 
 
 def cached_assets(db, user_id):

@@ -14,6 +14,19 @@
 
 <div data-fleet>
   <div data-fleet-notices role="status"></div>
+  <section class="card fleet-billing" data-fleet-ledger hidden>
+    <h2>{{ _("持机成本") }} <small class="muted">{{ _("不含税") }}</small></h2>
+    <div data-fleet-mrr></div>
+    <details>
+      <summary>{{ _("未来 30 天续费") }} <span data-fleet-due-count class="muted"></span></summary>
+      <p class="small muted" data-fleet-cashflow></p>
+      <div class="tablewrap"><table class="t workspace-table">
+        <thead><tr><th scope="col">{{ _("到期时间") }}</th><th scope="col">{{ _("服务器") }}</th>
+          <th scope="col">{{ _("续费方式") }}</th><th scope="col" class="num">{{ _("预计应付") }}</th></tr></thead>
+        <tbody data-fleet-calendar></tbody>
+      </table></div>
+    </details>
+  </section>
   <section class="card worktable">
     <div class="filterbar workspace-filterbar">
       <select data-fleet-filter="kind" aria-label="{{ _('资产类型') }}">
@@ -47,5 +60,5 @@
   </section>
 </div>
 <script type="application/json" nonce="{{ csp_nonce }}" id="fleet-data">{{ fleet|tojson }}</script>
-<script nonce="{{ csp_nonce }}" src="/static/fleet.js?v=1" defer></script>
+<script nonce="{{ csp_nonce }}" src="/static/fleet.js?v=2" defer></script>
 {% endblock %}

@@ -866,3 +866,15 @@ pre.log.flt-err .log-ln:not(.is-err){display:none}
 .retired-plan{padding:var(--s2) 0;border-top:1px solid var(--border)}
 .retired-choice{gap:var(--s2);flex-wrap:wrap;margin-top:var(--s2)}
 .retired-choice>span:first-of-type{flex:1 1 14rem}
+
+.fleet-mrr{display:flex;flex-wrap:wrap;margin:0 0 var(--s3);gap:var(--s2) var(--s6)}
+.fleet-mrr>div{min-width:7rem}
+.fleet-mrr dt{font-size:12px;color:var(--muted)}
+.fleet-mrr dd{margin:var(--s1) 0 0;font-weight:650;font-size:17px;font-variant-numeric:tabular-nums}
+.fleet-billing summary{cursor:pointer;padding:var(--s2) 0}
+
+.ssh-key-chips{gap:var(--s1) var(--s2);flex-wrap:wrap;margin:var(--s1) 0 var(--s2)}
+.ssh-key-add{margin-top:var(--s3)}
+.ssh-key-add summary{cursor:pointer}
+.ssh-key-add form{max-width:44rem;margin-top:var(--s2)}
+.filled-highlight{border-color:var(--accent)!important;box-shadow:0 0 0 2px var(--ring)}
