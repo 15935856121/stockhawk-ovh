@@ -1,0 +1,90 @@
+{% extends "base.html" %}{% from "_macros.html" import ic %}
+{% block title %}{{ _("抢购任务") }}{% endblock %}
+{% block content %}
+<div class="pagehead workspace-head">
+  <h1>{{ _("抢购任务") }}</h1>
+  <div class="row workspace-actions">
+    <a href="/tasks/export" class="btn">{{ ic("export") }} {{ _("导出 JSON") }}</a>
+    <button type="button" class="btn" aria-controls="task-import" data-task-import>{{ _("导入配置") }}</button>
+    {% if running %}<form method="post" action="/tasks/batch">
+      <input name="csrf" type="hidden" value="{{ csrf }}">
+      <button name="op" value="stop_all" class="ghost danger" data-confirm="{{ _('停止所有正在运行的任务？') }}">{{ _("一键全停") }}</button>
+    </form>{% endif %}
+    <a href="/tasks/new" class="btn primary">{{ ic("plus-circle") }} {{ _("新建抢购任务") }}</a>
+  </div>
+</div>
+
+<dl class="workspace-summary">
+  <div><dt>{{ _("总任务数") }}</dt><dd>{{ tasks|length }}</dd></div>
+  <div><dt>{{ _("运行中") }}</dt><dd>{{ running }}</dd></div>
+  <div><dt>{{ _("仅提醒 / 预览") }}</dt><dd>{{ safe }}</dd></div>
+  <div><dt>{{ _("真实下单任务") }}</dt><dd>{{ tasks|length - safe }}</dd></div>
+</dl>
+
+<details id="task-import" class="card workspace-import" hidden>
+  <summary>{{ _("导入配置") }}</summary>
+  <form method="post" action="/tasks/import" enctype="multipart/form-data">
+    <input name="csrf" type="hidden" value="{{ csrf }}">
+    <label>{{ _("上传 JSON 文件") }}<input type="file" name="file" accept=".json,application/json"></label>
+    <label>{{ _("或粘贴 JSON") }}<textarea name="payload" rows="4" spellcheck="false"></textarea></label>
+    <p class="muted small">{{ _("最多导入 50 个任务，导入的任务均为已停止。") }}</p>
+    <button class="btn">{{ _("导入配置") }}</button>
+  </form>
+</details>
+
+{% if not tasks %}
+<div class="card empty">{{ _("还没有抢购任务。") }} <a href="/tasks/new">{{ _("新建抢购任务") }}</a></div>
+{% else %}
+<section class="card worktable" data-tasks-center>
+  <div class="filterbar workspace-filterbar">
+    <div class="pillbar" role="group" aria-label="{{ _('任务状态') }}">
+      {% for status, label in [('', _('全部')), ('running', _('运行中')), ('error', _('出错')), ('done', _('已完成')), ('stopped', _('已停止'))] %}
+      <button type="button" class="pill{{ ' on' if loop.first }}" data-task-status="{{ status }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+    <select aria-label="{{ _('下单模式') }}" data-task-mode>
+      <option value="">{{ _("全部模式") }}</option>
+      {% for mode in ['notify','dry','order','pay'] %}<option value="{{ mode }}">{{ PAY_MODE_CN[mode] }}</option>{% endfor %}
+    </select>
+    <input type="search" aria-label="{{ _('搜索任务') }}" placeholder="{{ _('搜索任务、型号或机房') }}" data-task-search>
+  </div>
+  <div class="tablewrap">
+    <table class="t workspace-table workspace-task-table">
+      <thead><tr>
+        <th scope="col" class="check-cell"><input type="checkbox" data-task-all aria-label="{{ _('全选可见任务') }}" id="task-select-all"><label for="task-select-all" class="task-mobile-select">{{ _('全选可见任务') }}</label></th>
+        <th scope="col">{{ _("任务 / 型号") }}</th>
+        <th scope="col">{{ _("机房") }}</th>
+        <th scope="col">{{ _("下单模式") }}</th>
+        <th scope="col">{{ _("状态") }}</th>
+        <th scope="col">{{ _("最近补货") }}</th>
+        <th scope="col" class="num">{{ _("已下单") }}</th>
+      </tr></thead>
+      <tbody>
+        {% for view in tasks %}{% set task = view.t %}
+        <tr data-task-row data-status="{{ 'running' if view.running else task.status }}" data-mode="{{ task.pay_mode }}"
+            data-search="{{ task.name }} {{ task.plan_codes }} {{ task.plan_code }} {{ task.plan_label }} {{ task.datacenters }} {{ view.plans|map(attribute='name')|join(' ') }} {{ view.plans|map(attribute='dcL')|join(' ') }}">
+          <td class="check-cell"><input type="checkbox" form="tasks-batch" name="ids" value="{{ task.id }}" aria-label="{{ _('选择任务 {0}', task.id) }}"></td>
+          <td class="workspace-task-name"><a href="/tasks/{{ task.id }}"><strong>{{ task.name or task.plan_label or task.plan_code }}</strong></a>
+            <small class="muted workspace-secondary">#{{ task.id }} · {{ view.plans|map(attribute='name')|unique|join(' / ') }}</small></td>
+          <td data-mobile-label="{{ _('机房') }}">{{ view.plans|map(attribute='dcL')|reject('equalto','')|unique|join(' · ') or _("全部") }}</td>
+          <td data-mobile-label="{{ _('下单模式') }}">{{ PAY_MODE_CN[task.pay_mode] }}</td>
+          <td data-mobile-label="{{ _('状态') }}"><span class="st st-{{ task.status }}">{{ STATUS_CN.get(task.status, task.status) }}</span></td>
+          <td class="mono small" data-mobile-label="{{ _('最近补货') }}">{% if view.last_restock %}{{ view.last_restock|lt }}{% else %}–{% endif %}</td>
+          <td class="num" data-mobile-label="{{ _('已下单') }}">{{ task.orders_done }}/{{ task.max_orders }}</td>
+        </tr>
+        {% endfor %}
+        <tr data-tasks-empty hidden><td colspan="7" class="empty">{{ _("没有符合条件的任务。") }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <form id="tasks-batch" action="/tasks/batch" method="post" class="row workspace-batch" hidden>
+    <input name="csrf" type="hidden" value="{{ csrf }}">
+    <span class="muted" data-task-count aria-live="polite"></span>
+    <button name="op" value="start_safe" class="btn">{{ _("启动所选安全任务") }}</button>
+    <a data-tasks-export class="btn" href="/tasks/export">{{ _("导出所选") }}</a>
+    <button name="op" value="delete_stopped" class="btn danger" data-confirm="{{ _('删除所选任务中已停止的任务？') }}">{{ _("删除已停止任务") }}</button>
+  </form>
+</section>
+{% endif %}
+<script nonce="{{ csp_nonce }}" src="/static/tasks-center.js?v=2" defer></script>
+{% endblock %}

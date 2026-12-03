@@ -20,8 +20,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 from ovh.exceptions import ResourceNotFoundError
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
+from starlette.datastructures import UploadFile
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import config
@@ -49,12 +51,13 @@ from . import order_watch as OW
 from . import server_aliases as SA
 from . import support as SP
 from . import order_payments as OP
+from . import task_exchange as TX
 from . import hardware_compare as HW
 from . import fx as FX
 from . import labels as LB
 from . import pricing as P
 from . import dcmap as DCM
-from .i18n import T, TDict, get_lang, js_catalog, lang_scope, norm, set_lang, tr
+from .i18n import T, TDict, get_lang, ljoin, js_catalog, lang_scope, norm, set_lang, tr
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 TZ = ZoneInfo(config.APP_TZ)
@@ -328,10 +331,10 @@ def require_admin(user: User = Depends(require_user)) -> User:
     return user
 
 
-async def form_csrf(request: Request) -> dict:
+async def form_csrf(request: Request, *, status_code: int = 400):
     form = await request.form()
     if not csrf_ok(request.session.get("csrf"), form.get("csrf")):
-        raise HTTPException(400, T("CSRF 校验失败，请刷新页面重试"))
+        raise HTTPException(status_code, T("CSRF 校验失败，请刷新页面重试"))
     return form
 
 
@@ -1073,6 +1076,108 @@ def _task_or_404(db, user, tid) -> Task:
     return t
 
 
+def _owned_tasks(db, user):
+    return list(db.scalars(select(Task).where(Task.user_id == user.id).order_by(Task.id.desc())))
+
+
+@app.get("/tasks", response_class=HTMLResponse)
+def tasks_center(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    tasks = _owned_tasks(db, user)
+    latest = RH.latest_times(db, [task.id for task in tasks])
+    views = []
+    for task in tasks:
+        view = task_view(task)
+        view["running"] = task.id in manager.runners
+        view["last_restock"] = latest.get(task.id)
+        views.append(view)
+    views.sort(key=lambda view: not view["running"])
+    return render(request, "tasks.html", user, tasks=views,
+                  running=sum(view["running"] for view in views),
+                  safe=sum(task.pay_mode in ("dry", "notify") for task in tasks))
+
+
+@app.post("/tasks/batch")
+async def tasks_batch(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    form = await form_csrf(request, status_code=403)
+    selected = {int(value) for value in form.getlist("ids")
+                if isinstance(value, str) and re.fullmatch(r"[0-9]{1,12}", value)}
+    op = form.get("op")
+    owned = _owned_tasks(db, user)
+    if op == "stop_all":
+        running = [task for task in owned if task.id in manager.runners]
+        for task in running:
+            task.enabled = False
+        ids = [task.id for task in running]
+        db.commit()
+        await asyncio.gather(*(manager.stop(tid) for tid in ids))
+        audit(request, user.id, "tasks_stop_all", str(len(ids)))
+        flash(request, T("已停止 {0} 个任务", len(ids)))
+    elif op == "start_safe":
+        candidates = [task for task in owned if task.id in selected and task.id not in manager.runners]
+        tg_ok, tg_why = tg_status(db, user.id) if any(task.notify_only for task in candidates) else (True, "")
+        started = [task for task in candidates if (task.dry_run or task.notify_only)
+                   and (not task.notify_only or tg_ok)]
+        ids = [task.id for task in started]
+        for task in started:
+            task.enabled, task.status, task.status_text = True, "starting", T("启动中")
+        db.commit()
+        for tid in ids:
+            manager.start(tid)
+        audit(request, user.id, "tasks_start_safe", str(len(ids)))
+        if any(not task.dry_run and not task.notify_only for task in owned if task.id in selected):
+            message = T("出于资金安全，真实下单任务需逐条启动，已启动 {0} 个预览/提醒任务", len(ids))
+        else:
+            message = T("已启动 {0} 个预览或提醒任务", len(ids))
+        if not tg_ok:
+            message = ljoin(" · ", [message, T("仅提醒任务未启动：{0}", tg_why)])
+        flash(request, message, "ok" if tg_ok else "err")
+    elif op == "delete_stopped":
+        deleted = [task for task in owned if task.id in selected and task.id not in manager.runners]
+        RH.delete_histories(db, [task.id for task in deleted])
+        for task in deleted:
+            db.delete(task)
+        db.commit()
+        audit(request, user.id, "tasks_delete_stopped", str(len(deleted)))
+        flash(request, T("已删除 {0} 个任务", len(deleted)))
+    else:
+        raise HTTPException(400, T("不支持此任务操作。"))
+    return redirect("/tasks")
+
+
+@app.get("/tasks/export")
+def tasks_export(ids: str = "", user: User = Depends(require_user), db: Session = Depends(get_db)):
+    if ids and not re.fullmatch(r"[0-9]{1,12}(?:,[0-9]{1,12})*", ids):
+        raise HTTPException(400, T("任务编号格式无效。"))
+    selected = {int(value) for value in ids.split(",")} if ids else None
+    tasks = [TX.export_task(task, _form_plans(task)) for task in _owned_tasks(db, user)
+             if selected is None or task.id in selected]
+    return JSONResponse(
+        {"schema": TX.SCHEMA, "exported_at": iso(utcnow()).replace("+00:00", "Z"), "tasks": tasks},
+        headers={"Content-Disposition": 'attachment; filename="stockhawk-tasks.json"'},
+    )
+
+
+@app.post("/tasks/import")
+async def tasks_import(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    form = await form_csrf(request, status_code=403)
+    text, file = form.get("payload"), form.get("file")
+    payload = text.encode("utf-8") if isinstance(text, str) and text.strip() else (
+        await file.read(TX.MAX_BYTES + 1) if isinstance(file, UploadFile) else b"")
+    if len(payload) > TX.MAX_BYTES:
+        raise HTTPException(413, T("导入文件不能超过 256 KB。"))
+    try:
+        document = TX.Document.model_validate_json(payload)
+    except ValidationError:
+        raise HTTPException(400, T("任务配置格式无效，请使用 StockHawk 导出的 JSON 文件。")) from None
+    if any(task.endpoint not in E.ENDPOINTS or task.catalog_type not in E.CATALOG_TYPES for task in document.tasks):
+        raise HTTPException(400, T("任务配置包含不支持的区域或目录。"))
+    db.add_all(TX.restore(task, user.id, config.MIN_POLL_INTERVAL) for task in document.tasks)
+    db.commit()
+    audit(request, user.id, "tasks_import", str(len(document.tasks)))
+    flash(request, T("已导入 {0} 个任务，均为已停止。", len(document.tasks)))
+    return redirect("/tasks")
+
+
 @app.get("/tasks/new", response_class=HTMLResponse)
 def task_new(request: Request, user: User = Depends(require_user)):
     t = Task(endpoint="ovh-eu", subsidiary="IE", catalog_type="eco", plan_code="", dry_run=True, auto_pay=False,
@@ -1197,21 +1302,10 @@ async def task_save(request: Request, user: User = Depends(require_user), db: Se
     if ep not in E.ENDPOINTS or not clean:
         flash(request, T("请选择区域和至少一个型号"), "err")
         return redirect(f"/tasks/{tid}/edit" if tid else "/tasks/new")
-    first = clean[0]
-    t.endpoint, t.catalog_type, t.plan_code = ep, first["type"], first["planCode"]
-    t.plan_codes = ",".join(dict.fromkeys(c["planCode"] for c in clean))
-    # legacy view (first item per planCode) for older readers; plan_items is the source of truth
-    legacy_cfg: dict = {}
-    for c in clean:
-        legacy_cfg.setdefault(c["planCode"], {k: v for k, v in c.items() if k not in ("planCode", "dcs")})
-    t.plan_configs = json.dumps(legacy_cfg, ensure_ascii=False)
-    t.plan_items = json.dumps(clean, ensure_ascii=False)
-    t.plan_label = " / ".join(c["label"] or c["planCode"] for c in clean)[:200]
-    t.memory, t.storage, t.bandwidth = first["memory"], first["storage"], first["bandwidth"]
+    t.endpoint = ep
+    TX.set_items(t, clean)
     t.subsidiary = re.sub(r"[^A-Z]", "", (form.get("subsidiary") or "IE").upper())[:6] or "IE"
     t.name = (form.get("name") or "").strip()[:100]
-    # task-wide list = ordered union of the items' datacenters (display only; empty when any item takes any DC)
-    t.datacenters = "" if any(not c["dcs"] for c in clean) else ",".join(dict.fromkeys(d for c in clean for d in c["dcs"]))[:200]
     t.extra_addons = ",".join(x for x in form.getlist("extra_addons") if re.fullmatch(r"[\w.\-]{2,120}", x)) if len(clean) == 1 else ""
     t.any_config = bool(form.get("any_config"))
     t.os_code = re.sub(r"[^\w.\-]", "", (form.get("os_code") or "none_64.en"))[:64] or "none_64.en"
@@ -1241,6 +1335,13 @@ async def task_save(request: Request, user: User = Depends(require_user), db: Se
         db.add(t)
     db.commit()
     audit(request, user.id, "task_update" if tid else "task_create", f"#{t.id} {PAY_MODE_CN[pm]} {t.plan_codes}")
+    if form.get("start_now") == "1":
+        if error := _task_start_error(db, t):
+            flash(request, T("任务已保存，未启动：{0}", error), "err")
+        else:
+            _activate_task(db, request, user, t)
+            flash(request, T("任务已保存并启动"))
+        return redirect(f"/tasks/{t.id}")
     flash(request, T("任务已保存（{0}", PAY_MODE_CN[pm]) + (T("，有货只发 Telegram 提醒）") if pm == "notify" else T("，不会下单）") if t.dry_run else T("，有货会真实下单）")))
     return redirect(f"/tasks/{t.id}")
 
@@ -1254,25 +1355,35 @@ def task_detail(tid: int, request: Request, user: User = Depends(require_user), 
                   restocks=RH.read(db, tid), restock_limit=RH.LIMIT, TG_OK=tg_ok, TG_WHY=tg_why)
 
 
+def _task_start_error(db, task):
+    if task.notify_only:
+        ok, why = tg_status(db, task.user_id)
+        if not ok:
+            return T("「仅提醒」只通过 Telegram 提醒你：{0}。请先到「通知」页配置 Telegram", why)
+    if not task.dry_run:
+        credential = db.scalar(select(Credential).where(Credential.user_id == task.user_id,
+                                                       Credential.endpoint == task.endpoint))
+        if not credential or not credential.consumer_key_enc:
+            return T("真实下单需要先保存 {0} 的 OVH 密钥（含 Consumer Key）", task.endpoint)
+    return ""
+
+
+def _activate_task(db, request, user, task):
+    task.enabled, task.status, task.status_text = True, "starting", T("启动中")
+    db.commit()
+    audit(request, user.id, "task_start", f"#{task.id}")
+    manager.start(task.id)
+
+
 @app.post("/tasks/{tid}/start")
 async def task_start(tid: int, request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
     await form_csrf(request)
-    t = _task_or_404(db, user, tid)
-    if t.notify_only:
-        ok, why = tg_status(db, user.id)
-        if not ok:
-            flash(request, T("「仅提醒」只通过 Telegram 提醒你：{0}。请先到「通知」页配置 Telegram", why), "err")
-            return redirect(f"/tasks/{tid}")
-    if not t.dry_run:
-        c = db.scalar(select(Credential).where(Credential.user_id == t.user_id, Credential.endpoint == t.endpoint))
-        if not c or not c.consumer_key_enc:
-            flash(request, T("真实下单需要先保存 {0} 的 OVH 密钥（含 Consumer Key）", t.endpoint), "err")
-            return redirect(f"/tasks/{tid}")
-    t.enabled, t.status, t.status_text = True, "starting", T("启动中")
-    db.commit()
-    audit(request, user.id, "task_start", f"#{tid}")
-    manager.start(tid)
-    flash(request, T("任务已启动"))
+    task = _task_or_404(db, user, tid)
+    if error := _task_start_error(db, task):
+        flash(request, error, "err")
+    else:
+        _activate_task(db, request, user, task)
+        flash(request, T("任务已启动"))
     return redirect(f"/tasks/{tid}")
 
 
@@ -1310,7 +1421,7 @@ async def task_delete(tid: int, request: Request, user: User = Depends(require_u
     await form_csrf(request)
     t = _task_or_404(db, user, tid)
     await manager.stop(tid)
-    db.execute(delete(AppSetting).where(AppSetting.key == RH.key(tid)))
+    RH.delete_histories(db, [tid])
     db.delete(t)
     db.commit()
     audit(request, user.id, "task_delete", f"#{tid}")

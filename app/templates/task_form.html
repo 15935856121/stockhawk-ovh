@@ -84,12 +84,20 @@
   <div id="pricebox" class="pricebox"><div class="empty">{{ ic("euro") }}{{ _("选择型号后显示月付单价、安装费、税费和首期合计") }}</div></div>
   <div class="fxline" id="fxline"></div>
 </div>
-<div class="row"><button class="primary">{{ _("保存任务") }}</button><a class="btn" href="{{ '/' if is_new else '/tasks/%d'|format(t.id) }}">{{ _("取消") }}</a></div>
+<div class="row">
+  <button class="primary">{{ _("保存任务") }}</button>
+  <button type="submit" class="btn" name="start_now" value="1" id="saveStartBtn">{{ ic("play-circle") }} {{ _("保存并启动") }}</button><a class="btn" href="{{ '/' if is_new else '/tasks/%d'|format(t.id) }}">{{ _("取消") }}</a></div>
 </form>
 {% endblock %}
 {% block scripts %}
 <script nonce="{{ csp_nonce }}" src="/static/stocktable.js?v=5"></script>
 <script nonce="{{ csp_nonce }}">
+const saveAndStart = document.getElementById('saveStartBtn');
+saveAndStart.addEventListener('click', () => {
+  const mode = document.querySelector('[name=pay_mode]:checked')?.value;
+  saveAndStart.dataset.confirm = mode === 'pay' ? T('保存并立即启动任务，有货时会下单并自动付款？')
+    : mode === 'order' ? T('保存并立即启动任务，有货时会真实下单？') : '';
+});
 const DCL = {{ DC_LABEL|tojson }};
 const INIT = {plans: {{ plans|tojson }}, extras: {{ (t.extra_addons or "")|tojson }}.split(',').filter(Boolean)};
 const $ = id => document.getElementById(id);

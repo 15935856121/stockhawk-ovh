@@ -3,6 +3,8 @@ import asyncio
 import json
 import logging
 
+from sqlalchemy import delete, select
+
 from . import ovh_engine as E
 from .db import SessionLocal
 from .models import AppSetting, Task
@@ -29,6 +31,20 @@ def read(db, task_id):
     return [{**item, "datacenter": E.dc_label(item["dc"]),
              "ram": E.short_ram(item["memory"]), "disk": E.short_disk(item["storage"]),
              "status": AV_TEXT.get(item["availability"], item["availability"])} for item in reversed(records)]
+
+
+def latest_times(db, task_ids):
+    ids_by_key = {key(task_id): task_id for task_id in task_ids}
+    latest = {}
+    for row in db.scalars(select(AppSetting).where(AppSetting.key.in_(ids_by_key))):
+        records = _read(row)
+        if records:
+            latest[ids_by_key[row.key]] = records[-1]["time"]
+    return latest
+
+
+def delete_histories(db, task_ids):
+    db.execute(delete(AppSetting).where(AppSetting.key.in_([key(task_id) for task_id in task_ids])))
 
 
 def _save(task_id, changes):

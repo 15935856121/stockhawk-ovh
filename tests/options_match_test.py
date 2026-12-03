@@ -9,6 +9,7 @@ os.environ.setdefault("SECRET_KEY", "x" * 48)
 os.environ.setdefault("DATA_DIR", "/tmp/ovh-opt-test")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app import ovh_engine as E
+from app.i18n import T
 
 FAILS = []
 def check(name, cond, extra=""):
@@ -50,12 +51,12 @@ check("live_stock: one in-stock row, not orderable", len(rows) == 1 and rows[0][
 check("pick_stock never picks it (any config)", E.pick_stock(rows, ["gra", "fra"], True, None, None) is None)
 check("pick_stock never picks it (pinned 64G)", E.pick_stock(rows, ["gra"], False, "ram-64g-ddr4-ecc-2666", "softraid-3x4000sa") is None)
 msg = E.explain_no_match(rows, ["gra"], False, "ram-32g-ddr4-ecc-2666", "softraid-3x4000sa")
-check("heartbeat explains: in stock only as non-orderable 64G", "64 GB" in msg and "无法下单" in msg and "GRA" in msg, msg)
-check("STOCK line marks it", "不可下单" in E.format_row(KSLE3, rows[0]))
+check("heartbeat explains: in stock only as non-orderable 64G", "64 GB" in msg and T("官方目录无此配件，无法下单") in msg and "GRA" in msg, msg)
+check("STOCK line marks it", T(" · 不可下单（官方目录无此配件）") in E.format_row(KSLE3, rows[0]))
 # orderable non-selected config explanation
 rows2 = E.live_stock("27skle03-v1", KSLE3, [dict(AVAIL[0], datacenters=[{"datacenter": "gra", "availability": "1H-low"}])])
-check("orderable non-default row: explains 'not selected disk'", "不是所选硬盘" in E.explain_no_match(rows2, [], False, None, "softraid-2x4000sa"))
-check("orderable non-default row: explains any_config off", "允许非基础配置" in E.explain_no_match(rows2, [], False, None, None))
+check("orderable non-default row: explains 'not selected disk'", T("不是所选硬盘 {0}", E.short_disk("softraid-2x4000sa")) in E.explain_no_match(rows2, [], False, None, "softraid-2x4000sa"))
+check("orderable non-default row: explains any_config off", T("非基础配置（未开启「允许非基础配置」）") in E.explain_no_match(rows2, [], False, None, None))
 check("orderable non-default row picked with any_config", (E.pick_stock(rows2, [], True, None, None) or {}).get("dc") == "gra")
 # cart addon resolution: pinned 32G works, pinned 64G raises a clear error (no silent 32G substitution)
 spec = E.OrderSpec(subsidiary="IE", catalog_type="eco", plan_obj=KSLE3, os_code="none_64.en", duration="P1M", pricing_mode="default",

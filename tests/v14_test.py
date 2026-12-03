@@ -15,6 +15,7 @@ from app import notify as N, netguard as NG, pricing as P, tracker as T, ovh_eng
 from app.db import Base, engine, SessionLocal
 from app.models import User, Credential, NotifySetting, Order, Task
 from app.security import enc
+from app.i18n import T as text, get_lang
 from app.catalog import get_catalog
 
 FAILS = []
@@ -55,8 +56,10 @@ tg = [x for k, x in s if k == "tg"]; hk = [x for k, x in s if k == "hook"]
 check("notify: telegram + webhook both sent", len(tg) == 1 and len(hk) == 1, s)
 check("notify: Telegram uses a single bold title", tg and tg[0].startswith("<b>订单已提交 #987</b>\n\n"), tg)
 check("notify: link escaped in HTML", tg and "&amp;a=&lt;b&gt;" in tg[0], tg)
+category = text("提交订单通知")
+prefix = f"【{category}】" if get_lang() == "zh" else f"[{category}] "
 check("notify: webhook payload retains the category title and link", hk and hk[0]["category"] == "order" and hk[0]["title"] == "订单已提交 #987"
-      and hk[0]["text"].startswith("【提交订单通知】订单已提交 #987") and hk[0]["link"], hk)
+      and hk[0]["text"].startswith(prefix + "订单已提交 #987") and hk[0]["link"], hk)
 
 with SessionLocal() as db:
     ns = db.get(NotifySetting, UID); ns.notify_paid = False; db.commit()
@@ -77,8 +80,8 @@ check("notify: errors never contain the bot token", errs and all(TOKEN not in x 
 N.httpx.post = fake_tg
 
 s, errs = sends(lambda: N.send_test(UID, "delivered"))
-check("notify: delivered test uses the production sections", any(k == "tg" and "已交付 · RISE-1" in x
-      and "<b>OVH 登记带宽</b>" in x and "这是一条测试消息" in x for k, x in s), s)
+check("notify: delivered test uses the production sections", any(k == "tg" and text("已交付 · {0}", "RISE-1") in x
+      and f"<b>{text('OVH 登记带宽')}</b>" in x and text("这是一条测试消息") in x for k, x in s), s)
 
 # ------------------------------------------------------------------ SSRF guard
 for url in ["http://127.0.0.1/x", "http://169.254.169.254/latest/meta-data", "http://[::1]/", "http://[::ffff:127.0.0.1]/",
@@ -148,7 +151,7 @@ r, o, tg = step("notPaid")
 check("tracker: notPaid -> no notification, rescheduled", not tg and o.next_check is not None and o.paid_at is None, (r, tg))
 r, o, tg = step("checking")
 check("tracker: paid notification contains the current order and CNY amount",
-      len(tg) == 1 and tg[0].startswith("<b>已付款 · ") and "#555" in tg[0] and "≈ ¥" in tg[0] and o.paid_at is not None, tg)
+      len(tg) == 1 and tg[0].startswith("<b>" + text("已付款 · {0}", "RISE-1")) and "#555" in tg[0] and "≈ ¥" in tg[0] and o.paid_at is not None, tg)
 with SessionLocal.begin() as db:
     legacy = db.get(Order, OID)
     legacy.status = legacy.track_state = "delivered"
@@ -169,12 +172,12 @@ check("tracker: never guesses a server from the account inventory", not tg and n
 r, o, tg = step("delivered", servers=["ns1001.ip-203-0-113.eu"], domain="ns1001.ip-203-0-113.eu")
 spec = json.loads(o.spec_json or "{}")
 check("tracker: delivery card identifies OVH records and catalog configuration",
-      len(tg) == 1 and tg[0].startswith("<b>已交付 · ") and "OVH 硬件记录" in tg[0] and "目录配置" in tg[0], tg)
-check("tracker: linked by order detail domain", spec.get("server") == "ns1001.ip-203-0-113.eu" and spec.get("linkedBy") == "订单明细", spec.get("linkedBy"))
-check("tracker: delivery includes directional public limits", tg and "上行 500 Mbps · 下行 10 Gbps" in tg[0]
+      len(tg) == 1 and tg[0].startswith("<b>" + text("已交付 · {0}", "RISE-1")) and text("OVH 硬件记录") in tg[0] and text("目录配置") in tg[0], tg)
+check("tracker: linked by order detail domain", spec.get("server") == "ns1001.ip-203-0-113.eu" and spec.get("linkedBy") == text("订单明细"), spec.get("linkedBy"))
+check("tracker: delivery includes directional public limits", tg and text("上行 {0} · 下行 {1}", "500 Mbps", "10 Gbps") in tg[0]
       and spec.get("publicBandwidth", {}).get("bandwidthOut") == "500 Mbps", tg)
 check("tracker: 64GB vs 32GB -> lottery", spec.get("lottery") is True and any("64 GB" in x for x in spec.get("upgrades", [])), spec.get("upgrades"))
-check("tracker: delivery message identifies OVH as the upgrade source", tg and "OVH 记录显示升级" in tg[0], tg)
+check("tracker: delivery message identifies OVH as the upgrade source", tg and text("OVH 记录显示升级") in tg[0], tg)
 check("tracker: state delivered", o.track_state == "delivered" and o.delivered_at and o.status == "delivered", (o.track_state, o.status))
 r, o, tg = step("delivered")
 check("tracker: no duplicate delivery notification", not tg, tg)
@@ -299,7 +302,7 @@ with TestClient(app, base_url=B) as c1, TestClient(app, base_url=B) as c2, TestC
     r = c1.post(actions_url, data={"csrf": token, "action": "install", "system": "debian12_64",
                                   "confirm_name": "another.example.com"}, follow_redirects=False)
     check("server install: other server name cannot confirm a destructive action", r.status_code == 303
-          and ServerControlFake.actions == before_install and "请输入页面显示的服务器名确认重装" in c1.get(server_url).text)
+          and ServerControlFake.actions == before_install and text("请输入页面显示的服务器名确认重装") in c1.get(server_url).text)
 
     import base64
     from app import account as accounts
@@ -352,7 +355,7 @@ with TestClient(app, base_url=B) as c1, TestClient(app, base_url=B) as c2, TestC
 
     # session revocation: second browser for bob, then log out everywhere
     login(c3, "bob", "Tr0ub4dor&3x")
-    check("session: second device logged in", c3.get("/account").status_code == 200 and "账号与安全" in c3.get("/account").text)
+    check("session: second device logged in", c3.get("/account").status_code == 200 and 'action="/account/password"' in c3.get("/account").text)
     t1 = tok(c1, "/account")
     c1.post("/account/logout-all", data={"csrf": t1})
     r = c3.get("/account")
@@ -369,13 +372,13 @@ with TestClient(app, base_url=B) as c1, TestClient(app, base_url=B) as c2, TestC
         for i in range(8):
             login(c4, "carol", "wrong-password")
         r = login(c4, "carol", "C0rrect-horse-9")
-        check("rate limit: 9th login after 8 failures refused even with right password", "过多" in r.text and "/login" in str(r.url))
+        check("rate limit: 9th login after 8 failures refused even with right password", text("失败次数过多，请 15 分钟后再试") in r.text and "/login" in str(r.url))
         r = c4.get("/login")
     check("single-owner: /register is 404", c1.get("/register").status_code == 404)
     check("single-owner: no admin user toggles", c1.post("/admin/users/1/toggle", data={"csrf": tok(c1, "/account")}).status_code in (404, 405))
     # notify test rate limit
     hits = [c2.post("/notify/test", data={"csrf": tok(c2, "/notify"), "category": "stock"}, headers={"Origin": B}) for _ in range(8)]
-    check("rate limit: notify test send limited", any("频繁" in h.text for h in hits))
+    check("rate limit: notify test send limited", any(text("测试发送过于频繁，请 1 分钟后再试") in h.text for h in hits))
 
 print("\nALL PASS" if not FAILS else f"\n{len(FAILS)} FAILED: {FAILS}")
 sys.exit(1 if FAILS else 0)
