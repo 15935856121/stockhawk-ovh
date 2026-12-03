@@ -1,0 +1,51 @@
+{% extends "base.html" %}{% from "_macros.html" import ic %}
+{% block title %}{{ _("服务器资产") }}{% endblock %}
+{% block content %}
+<div class="pagehead workspace-head">
+  <h1>{{ _("服务器资产") }}</h1>
+  <div class="row workspace-actions">
+    <div class="pillbar" role="group" aria-label="{{ _('资产视图') }}">
+      <button type="button" class="pill on" data-fleet-view="table" aria-pressed="true">{{ ic("table") }} {{ _("表格视图") }}</button>
+      <button type="button" class="pill" data-fleet-view="grid" aria-pressed="false">{{ ic("appstore") }} {{ _("卡片视图") }}</button>
+    </div>
+    <button type="button" class="btn" data-fleet-export>{{ ic("export") }} {{ _("导出 CSV 清单") }}</button>
+  </div>
+</div>
+
+<div data-fleet>
+  <div data-fleet-notices role="status"></div>
+  <section class="card worktable">
+    <div class="filterbar workspace-filterbar">
+      <select data-fleet-filter="kind" aria-label="{{ _('资产类型') }}">
+        <option value="">{{ _("全部类型") }}</option><option value="dedicated">{{ _("独立服务器") }}</option><option value="vps">VPS</option>
+      </select>
+      <select data-fleet-filter="mode" aria-label="{{ _('续费方式') }}">
+        <option value="">{{ _("全部续费方式") }}</option><option value="automatic">{{ _("自动续费") }}</option><option value="manual">{{ _("手动续费") }}</option>
+      </select>
+      <select data-fleet-filter="upgrade" aria-label="{{ _('硬件升级') }}">
+        <option value="">{{ _("全部配置") }}</option><option value="yes">{{ _("有硬件升级") }}</option>
+      </select>
+      <select data-fleet-filter="endpoint" aria-label="{{ _('区域') }}"><option value="">{{ _("全部区域") }}</option></select>
+      <input type="search" data-fleet-search aria-label="{{ _('查找服务器') }}" placeholder="{{ _('搜索别名、主机名、IP 或 CPU') }}">
+      <select data-fleet-sort aria-label="{{ _('资产排序') }}">
+        <option value="daysLeft">{{ _("按到期时间排序") }}</option><option value="monthly">{{ _("按月均续费排序") }}</option>
+        <option value="dc">{{ _("按机房排序") }}</option><option value="name">{{ _("按服务器名称排序") }}</option><option value="state">{{ _("按状态排序") }}</option>
+      </select>
+    </div>
+    <p class="muted small workspace-result" data-fleet-count aria-live="polite"></p>
+    <div class="tablewrap" data-fleet-layout="table">
+      <table class="t workspace-table fleet-table">
+        <thead><tr>
+          <th scope="col">{{ _("服务器") }}</th><th scope="col">{{ _("机房") }}</th><th scope="col">{{ _("状态") }}</th>
+          <th scope="col">{{ _("续费方式") }}</th><th scope="col" class="num">{{ _("月均续费") }}</th><th scope="col">{{ _("到期时间") }}</th>
+        </tr></thead>
+        <tbody data-fleet-rows></tbody>
+      </table>
+    </div>
+    <div class="fleet-grid" data-fleet-layout="grid" hidden></div>
+    <p class="empty" data-fleet-empty>{{ _("正在读取服务器清单…") }}</p>
+  </section>
+</div>
+<script type="application/json" nonce="{{ csp_nonce }}" id="fleet-data">{{ fleet|tojson }}</script>
+<script nonce="{{ csp_nonce }}" src="/static/fleet.js?v=1" defer></script>
+{% endblock %}

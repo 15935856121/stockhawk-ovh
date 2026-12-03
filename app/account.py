@@ -330,7 +330,8 @@ def fetch_server(c, name, *, include_hardware: bool = False, include_install: bo
             "serviceStatus": si.get("status"),
             "serviceStatusCn": SERVICE_STATUS_CN.get(si.get("status"), si.get("status") or ""), "renew": renew_cn}
     if include_hardware:
-        overview.update(serviceId=si.get("serviceId"), hardware=S.actual(hw, s))
+        overview.update(serviceId=si.get("serviceId"), hardware=S.actual(hw, s),
+                        serviceInfo={"serviceId": si.get("serviceId"), "expiration": exp, "renew": si.get("renew") or {}})
     if include_install:
         overview["install_layout"] = _install_disk_layout(hw)
     return overview
@@ -514,7 +515,7 @@ def request_debian_install(c, name: str, system: str, public_key: str, *,
     return result.get("taskId")
 
 
-def fetch_servers(c, pool) -> dict:
+def fetch_servers(c, pool, limit=SERVER_LIMIT) -> dict:
     names = sorted(_get(c, "/dedicated/server") or [])
     lang = get_lang()
 
@@ -526,7 +527,7 @@ def fetch_servers(c, pool) -> dict:
             raise
         except Exception as e:
             return {"name": n, "error": f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"}
-    rows = list(pool.map(one, names[:SERVER_LIMIT]))
+    rows = list(pool.map(one, names[:limit]))
     return {"total": len(names), "shown": len(rows), "rows": rows}
 
 
@@ -592,6 +593,12 @@ def fetch_account(endpoint: str, creds: tuple[str, str, str]) -> dict:
 class AccountCache:
     def __init__(self):
         self.s: dict[tuple[int, str, str], dict] = {}
+
+    def snapshot(self, user_id: int, endpoint: str) -> dict:
+        """Read a previously fetched account without scheduling a provider request."""
+        rows = (entry for (uid, ep, _), entry in self.s.items()
+                if uid == user_id and ep == endpoint and entry["data"] is not None)
+        return max(rows, key=lambda entry: entry["ts"], default={})
 
     def server_directory(self, user_id: int, endpoint: str) -> list[dict] | None:
         for (uid, ep, _), cached in self.s.items():

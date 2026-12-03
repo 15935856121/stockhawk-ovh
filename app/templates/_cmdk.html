@@ -1,0 +1,11 @@
+<dialog class="cmdk-dialog" aria-label="{{ _('快速跳转') }}" data-cmdk>
+  <div class="cmdk-input-row">
+    {{ ic("search") }}
+    <input type="search" role="combobox" aria-autocomplete="list" aria-controls="cmdk-results" aria-expanded="true"
+           aria-label="{{ _('快速跳转') }}" placeholder="{{ _('搜索页面、任务、订单或服务器') }}" autocomplete="off" autofocus>
+    <kbd>Esc</kbd>
+  </div>
+  <div class="cmdk-results" id="cmdk-results" role="listbox" aria-label="{{ _('搜索结果') }}"></div>
+  <p class="muted small cmdk-message" data-cmdk-message role="status"></p>
+</dialog>
+<script nonce="{{ csp_nonce }}" src="/static/cmdk.js?v=2" defer></script>

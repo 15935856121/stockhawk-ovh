@@ -52,7 +52,7 @@ with SessionLocal() as db:
                 last_login_at=now - dt.timedelta(hours=3), last_login_ip="203.0.113.50"))
     db.commit()
     db.add(Credential(user_id=1, endpoint="ovh-eu", app_key_enc=enc("fake-ak"), app_secret_enc=enc("fake-as"),
-                      consumer_key_enc=enc("fake-ck")))
+                      consumer_key_enc=enc("fake-ck"), verified_at=now))
     db.add_all([
         task(N[0], [("24rise01-v2", RISE)], datacenters="gra,rbx", dry_run=True, auto_pay=False, any_config=True),
         task(N[1], [("24rise01-v2", RISE)], datacenters="gra,rbx,sbg", dry_run=False, auto_pay=False, price_cap=160.0),

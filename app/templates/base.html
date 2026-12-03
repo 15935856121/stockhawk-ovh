@@ -34,7 +34,7 @@ try { if (localStorage.getItem("ovhsn.privacy") === "on") document.documentEleme
 <link rel="icon" href="/static/brand/favicon.ico" sizes="any">
 <link rel="icon" href="/static/brand/stockhawk-icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
-<link rel="stylesheet" href="/static/style.css?v=27">
+<link rel="stylesheet" href="/static/style.css?v=30">
 {% if LANG() == 'en' %}<script nonce="{{ csp_nonce }}" type="application/json" id="i18n-data">{{ I18N_JS()|tojson }}</script>{% endif %}
 <script nonce="{{ csp_nonce }}" src="/static/app.js?v=15"></script>
 </head>
@@ -44,11 +44,13 @@ try { if (localStorage.getItem("ovhsn.privacy") === "on") document.documentEleme
 <div class="shell">
   <aside class="side">
     <a class="logo" href="/"><img class="mark brandmark" src="/static/brand/stockhawk-icon.svg" alt="" width="28" height="28"><span>StockHawk <em>for OVH</em><small>{{ _("独服抢购控制台") }}</small></span></a>
+    <button type="button" class="cmdk-trigger" data-cmdk-open aria-haspopup="dialog" aria-label="{{ _('快速跳转') }}">{{ ic("search") }}<span>{{ _("快速跳转…") }}</span><kbd>⌘K</kbd></button>
     <nav class="nav">
-      <a href="/" class="{{ 'on' if path == '/' or path.startswith('/servers') }}" title="{{ _('控制台') }}">{{ ic("dashboard") }}<span>{{ _("控制台") }}</span></a>
+      <a href="/" class="{{ 'on' if path == '/' }}" title="{{ _('控制台') }}">{{ ic("dashboard") }}<span>{{ _("控制台") }}</span></a>
       <a href="/stock" class="{{ 'on' if path.startswith('/stock') }}" title="{{ _('实时库存') }}">{{ ic("radar-chart") }}<span>{{ _("实时库存") }}</span></a>
-      <a href="/tasks/new" class="{{ 'on' if path.startswith('/tasks') }}" title="{{ _('抢购任务') }}">{{ ic("rocket") }}<span>{{ _("抢购任务") }}</span></a>
+      <a href="/tasks" class="{{ 'on' if path.startswith('/tasks') }}" title="{{ _('抢购任务') }}">{{ ic("rocket") }}<span>{{ _("抢购任务") }}</span></a>
       <a href="/orders" class="{{ 'on' if path.startswith('/orders') or '/orders/' in path }}" title="{{ _('订单记录') }}">{{ ic("shopping-cart") }}<span>{{ _("订单记录") }}</span></a>
+      <a href="/fleet" class="{{ 'on' if path.startswith(('/fleet', '/servers', '/vps')) }}" title="{{ _('服务器资产') }}">{{ ic("hdd") }}<span>{{ _("服务器资产") }}</span></a>
       <a href="/ovh" class="{{ 'on' if path.startswith('/ovh') and '/orders/' not in path }}" title="{{ _('OVH 账户') }}">{{ ic("cloud-server") }}<span>{{ _("OVH 账户") }}</span></a>
       <div class="sep"></div>
       <a href="/keys" class="{{ 'on' if path.startswith('/keys') }}" title="{{ _('OVH 密钥') }}">{{ ic("key") }}<span>{{ _("OVH 密钥") }}</span></a>
@@ -71,6 +73,7 @@ try { if (localStorage.getItem("ovhsn.privacy") === "on") document.documentEleme
     <div class="foot">{{ _("时间按浏览器时区显示（") }}<span id="tzname">{{ TZNAME }}</span>{{ _("） · 最小轮询间隔 {0}s · 同型号任务共享库存轮询 · 图标 Ant Design Icons（MIT）", MIN_POLL|round(1)) }}<br>{{ _("StockHawk 是非 OVHcloud 官方项目，与 OVH 无关联") }}</div>
   </main>
 </div>
+{% include "_cmdk.html" %}
 {% else %}
 <div class="auth-theme prefs">{{ theme_switch() }}{{ lang_switch() }}</div>
 <div class="auth"><div class="box">

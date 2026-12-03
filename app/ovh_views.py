@@ -292,7 +292,7 @@ def message(c, message_id):
             "kind": kind, "kindCn": MAIL_KIND_CN[kind], "error": error}
 
 
-def vps_summary(c, name):
+def vps_summary(c, name, *, include_service=False):
     path = "/vps/" + quote(name, safe="")
     info, failure = _read(c, path)
     if failure:
@@ -327,10 +327,12 @@ def vps_summary(c, name):
         "serviceStatus": svc_st,
         "serviceStatusCn": A.SERVICE_STATUS_CN.get(svc_st, svc_st),
         "renew": A.format_renew(service),
+        **({"serviceInfo": {"serviceId": service.get("serviceId"), "expiration": exp, "renew": service.get("renew") or {}}}
+           if include_service else {}),
     }
 
 
-def vps_inventory(c):
+def vps_inventory(c, *, include_service=False, limit=A.SERVER_LIMIT):
     names, error = _read(c, "/vps")
     if error:
         return {"vps": {"rows": [], "total": 0, "failed": 0, "error": error}}
@@ -338,11 +340,11 @@ def vps_inventory(c):
 
     def detail(name):
         with lang_scope(lang):
-            return vps_summary(c, name)
+            return vps_summary(c, name, include_service=include_service)
 
     names = sorted(names or [])
     with ThreadPoolExecutor(max_workers=A.WORKERS) as pool:
-        rows = list(pool.map(detail, names[:A.SERVER_LIMIT]))
+        rows = list(pool.map(detail, names[:limit]))
     return {"vps": {"rows": rows, "total": len(names), "failed": sum(bool(row.get("error")) for row in rows), "error": ""}}
 
 

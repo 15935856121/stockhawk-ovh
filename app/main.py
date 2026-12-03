@@ -52,6 +52,7 @@ from . import server_aliases as SA
 from . import support as SP
 from . import order_payments as OP
 from . import task_exchange as TX
+from . import fleet as FL
 from . import hardware_compare as HW
 from . import fx as FX
 from . import labels as LB
@@ -1805,6 +1806,38 @@ async def _server_directory_rows(user, db):
 
     data = await asyncio.gather(*(entries(endpoint) for endpoint in endpoints))
     return {"rows": [row for rows, _ in data for row in rows], "failed": [endpoint for _, endpoint in data if endpoint]}
+
+
+@app.get("/fleet", response_class=HTMLResponse)
+async def fleet_page(request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    return render(request, "fleet.html", user, fleet=FL.view(db, user.id))
+
+
+@app.get("/api/fleet")
+async def api_fleet(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    return FL.view(db, user.id)
+
+
+@app.get("/api/cmdk")
+def command_palette(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    destinations = {"/": T("控制台"), "/fleet": T("服务器资产"), "/stock": T("实时库存"),
+                    "/tasks": T("抢购任务"), "/tasks/new": T("新建抢购任务"), "/orders": T("订单记录"),
+                    "/ovh": T("OVH 账户"), "/keys": T("OVH 密钥"), "/notify": T("消息通知"), "/account": T("账号与安全")}
+    if user.is_admin:
+        destinations["/admin"] = T("系统状态")
+    items = [{"kind": "page", "title": title, "subtitle": "", "url": url} for url, title in destinations.items()]
+    for task in _owned_tasks(db, user):
+        items.append({"kind": "task", "title": task.name or task.plan_label or task.plan_code,
+                      "subtitle": f"#{task.id} · {task.plan_label} {task.plan_codes or task.plan_code}", "url": f"/tasks/{task.id}"})
+    orders = db.scalars(select(Order).where(Order.user_id == user.id).order_by(Order.id.desc()).limit(50))
+    for order in orders:
+        items.append({"kind": "order", "title": f"#{order.order_id or order.id} · {order.plan_code}",
+                      "subtitle": order.server_name, "url": f"/orders/{order.id}"})
+    for asset in FL.cached_assets(db, user.id):
+        items.append({"kind": asset["kind"], "title": asset["alias"] or asset["display"] or asset["name"],
+                      "subtitle": " · ".join(filter(None, [asset["name"], *asset["ips"], asset["dc"], asset["endpoint"]])),
+                      "url": asset["url"]})
+    return {"items": items}
 
 
 @app.get("/api/server-directory")

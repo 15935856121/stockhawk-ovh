@@ -343,13 +343,19 @@ def renewal_price(c, path, service):
             partial = True
         else:
             total += part[0]
-    return {"total": f"{total:.2f} {currency}", "duration": duration, "partial": partial,
+    return {"total": f"{total:.2f} {currency}", "amount": float(total), "currency": currency,
+            "duration": duration, "partial": partial,
             "cny": FX.cny(float(total), currency)}
 
 
 def renewal_settings(c, name, kind, include_price=False):
     root = _vps_path(c, name) if kind == "vps" else A._owned_server_path(c, name)
     legacy = A._get(c, root + "/serviceInfos") or {}
+    return renewal_from_info(c, legacy, include_price)
+
+
+def renewal_from_info(c, legacy, include_price=False):
+    """Read billing for a service whose ownership has already been checked."""
     service_id = legacy.get("serviceId")
     if type(service_id) is not int or service_id <= 0:
         return {"error": "unavailable"}
@@ -364,11 +370,12 @@ def renewal_settings(c, name, kind, include_price=False):
     lifecycle = (billing.get("lifecycle") or {}).get("current") or {}
     termination = any(isinstance(action, str) and action.startswith("terminate") for action in lifecycle.get("pendingActions") or [])
     old = legacy.get("renew") or {}
-    locked = old.get("forced") is True or old.get("deleteAtExpiration") is True or termination
+    cancelling = old.get("deleteAtExpiration") is True or termination
+    locked = old.get("forced") is True or cancelling
     mode, period = current.get("mode") or "", current.get("period") or ""
     price = renewal_price(c, path, response or {}) if include_price else {}
     return {"service_id": service_id, "mode": mode, "period": period, "price": price,
-            "expiration": legacy.get("expiration"),
+            "expiration": legacy.get("expiration"), "cancelling": cancelling,
             "modes": [x for x in RENEW_MODES if x in modes], "locked": locked,
             "editable": not locked and mode in RENEW_MODES and bool(re.fullmatch(r"P[1-9][0-9]*[MY]", period))}
 
