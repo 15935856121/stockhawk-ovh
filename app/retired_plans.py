@@ -3,7 +3,7 @@ import json
 
 from sqlalchemy import delete
 
-from .models import AppSetting
+from .models import AppSetting, task_plans
 
 
 def key(task_id):
@@ -36,3 +36,10 @@ def update(db, task_id, records):
 
 def delete_tasks(db, task_ids):
     db.execute(delete(AppSetting).where(AppSetting.key.in_([key(task_id) for task_id in task_ids])))
+
+
+def lifecycle(task, records):
+    """Keep the stored error contract while exposing fully retired tasks."""
+    selected = {item["planCode"] for item in task_plans(task)}
+    retired = {record["planCode"] for record in records}
+    return "retired" if task.status == "error" and selected and selected <= retired else task.status

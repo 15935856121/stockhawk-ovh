@@ -105,6 +105,13 @@ class WorkspaceTest(unittest.TestCase):
         batch["tasks"][0]["items"][0]["planCode"] = "../../forbidden"
         self.assertGreaterEqual(self.post("/tasks/import", {"payload": json.dumps(batch)}).status_code, 400)
 
+    def test_command_palette_uses_previously_viewed_vps_inventory(self):
+        with patch.object(E, "make_client", return_value=FakeAccountOVH()):
+            self.assertEqual(self.client.get("/ovh?section=vps").status_code, 200)
+        with patch.object(E, "make_client", side_effect=AssertionError("palette cannot call OVH")):
+            items = self.client.get("/api/cmdk").raise_for_status().json()["items"]
+            self.assertTrue(any(row["url"].endswith("/" + VPS) for row in items))
+
     def test_fleet_and_command_palette(self):
         M.app.dependency_overrides.clear()
         self.assertEqual(self.client.get("/api/cmdk", follow_redirects=False).status_code, 401)

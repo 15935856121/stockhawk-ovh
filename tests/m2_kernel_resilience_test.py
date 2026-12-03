@@ -140,7 +140,9 @@ class KernelTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(M.app.dependency_overrides.clear)
         client = TestClient(M.app)
         self.addCleanup(client.close)
-        token = re.search(r'name="csrf"\s+value="([^"]+)"', client.get("/tasks/4").text)[1]
+        page = client.get("/tasks/4")
+        self.assertIn('data-lifecycle="retired"', page.text)
+        token = re.search(r'name="csrf"\s+value="([^"]+)"', page.text)[1]
         with patch.object(M, "get_catalog", return_value={"plans": {
             "fixture-v2": {"invoiceName": "Fixture"}}, "currency": "EUR"}):
             response = client.post("/tasks/4/adopt-successor", follow_redirects=False,

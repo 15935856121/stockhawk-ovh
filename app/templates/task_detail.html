@@ -3,7 +3,7 @@
 {% include "_running.html" %}
 <div class="pagehead">
   <div><h1>#{{ t.id }} {{ t.name or t.plan_label or t.plan_code }}</h1>
-  <p><span id="st" class="st st-{{ t.status }}">{{ STATUS_CN.get(t.status, t.status) }}</span> <span id="sttext" class="muted">{{ t.status_text }}</span> {{ _("· 已轮询") }} <b id="polls">{{ live.polls if live else t.polls }}</b> {{ _("次") }}</p></div>
+  <p><span id="st" class="st st-{{ t.status }}" data-lifecycle="{{ lifecycle }}">{{ _("已退市") if lifecycle == "retired" else STATUS_CN.get(t.status, t.status) }}</span> <span id="sttext" class="muted">{{ t.status_text }}</span> {{ _("· 已轮询") }} <b id="polls">{{ live.polls if live else t.polls }}</b> {{ _("次") }}</p></div>
   <div class="row">
     {% if live %}
     <form method="post" action="/tasks/{{ t.id }}/stop" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ ic("pause-circle") }} {{ _("停止") }}</button></form>
@@ -154,7 +154,10 @@ function apply(d){
     $id('logcount').textContent = `${totalLines} ${T('行')}`;
     if ($id('autoscroll').checked && (atBottom || added === (d.logs || []).length)) logEl.scrollTop = logEl.scrollHeight;
   }
-  const st = $id('st'); st.textContent = d.status_cn; st.className = 'st st-' + d.status;
+  const st = $id('st');
+  st.dataset.lifecycle = d.lifecycle || d.status;
+  st.textContent = d.lifecycle === 'retired' ? T('已退市') : d.status_cn;
+  st.className = 'st st-' + d.status;
   const slots = d.slots || [];
   $id('slot-summary').hidden = slots.length === 0;
   $id('slot-rows').replaceChildren(...slots.map(slot => {

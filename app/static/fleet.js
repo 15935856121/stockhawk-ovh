@@ -56,6 +56,12 @@
     return value;
   }
 
+  function renewal(row) {
+    const value = node('div', modeText(row));
+    if (row.period) value.append(node('small', row.period, 'muted mono workspace-secondary'));
+    return value;
+  }
+
   function expiration(row) {
     const value = node('div', row.expiration?.slice(0, 10) || '–');
     if (row.daysLeft != null && row.daysLeft >= 0)
@@ -72,7 +78,7 @@
   function card(row) {
     const body = node('dl', null, 'kv');
     for (const [title, value] of [[T('机房'), dcText(row)], [T('状态'), state(row)],
-      [T('续费方式'), modeText(row)], [T('月均续费'), price(row)], [T('到期时间'), expiration(row)]]) {
+      [T('续费方式'), renewal(row)], [T('月均续费'), price(row)], [T('到期时间'), expiration(row)]]) {
       body.append(node('dt', title), node('dd', value));
     }
     const item = node('article', null, 'fleet-item');
@@ -102,7 +108,7 @@
     if (!table.hidden) tbody.replaceChildren(...shown.map(row => {
       const tr = node('tr');
       tr.append(node('td', serverName(row)), node('td', dcText(row)), node('td', state(row)),
-        node('td', modeText(row)), node('td', price(row), 'num'), node('td', expiration(row), 'mono'));
+        node('td', renewal(row)), node('td', price(row), 'num'), node('td', expiration(row), 'mono'));
       return tr;
     }));
     if (!grid.hidden) grid.replaceChildren(...shown.map(card));

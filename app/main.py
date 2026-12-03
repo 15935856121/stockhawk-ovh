@@ -1551,8 +1551,9 @@ def task_detail(tid: int, request: Request, user: User = Depends(require_user), 
     orders = list(db.scalars(select(Order).where(Order.task_id == tid).order_by(Order.id.desc()).limit(50)))
     tg_ok, tg_why = tg_status(db, user.id) if t.notify_only else (True, "")
     restocks = RH.read(db, tid)
+    retired = RP.read(db, tid)
     return render(request, "task_detail.html", user, t=t, live=manager.state(tid), orders=orders, plans=nice_plans(t),
-                  restocks=restocks, restock_stats=RH.task_statistics(db, tid, TZ), restock_limit=RH.LIMIT, retired_plans=RP.read(db, tid),
+                  restocks=restocks, restock_stats=RH.task_statistics(db, tid, TZ), restock_limit=RH.LIMIT, retired_plans=retired, lifecycle=RP.lifecycle(t, retired),
                   TG_OK=tg_ok, TG_WHY=tg_why)
 
 
@@ -1695,7 +1696,9 @@ def _logs_payload(db, t: Task, after: int) -> dict:
     else:
         rows = list(reversed(list(db.scalars(q.order_by(TaskLog.id.desc()).limit(300)))))
     st = manager.state(t.id) or {}
+    lifecycle = RP.lifecycle(t, RP.read(db, t.id)) if t.status == "error" else t.status
     return {"status": t.status, "status_cn": STATUS_CN.get(t.status, t.status), "status_text": t.status_text,
+            "lifecycle": lifecycle,
             "running": t.id in manager.runners, "polls": st.get("polls", 0), "in_stock": st.get("in_stock"),
             "lastPoll": st.get("last_poll"), "lastMs": st.get("last_ms", 0), "phase": st.get("phase"),
             "feedError": st.get("feed_error"), "ordersDone": t.orders_done, "now": time.time(),
@@ -1888,6 +1891,10 @@ async def ovh_account(request: Request, endpoint: str = "", section: str = "over
             view = {"message": await asyncio.to_thread(OV.message, c, message_id)}
         else:
             view = await asyncio.to_thread(sections[section][1], c)
+            if section == "vps":
+                cred = next((row for row in FL.verified_credentials(db, user.id) if row.endpoint == endpoint), None)
+                if cred:
+                    FL.inventory.remember_vps(cred, view["vps"]["rows"])
     return render(request, "ovh_account.html", user, endpoints=eps, endpoint=endpoint, section=section,
                   sections={key: title for key, (title, _) in sections.items()}, **view)
 

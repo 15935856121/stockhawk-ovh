@@ -128,6 +128,7 @@ def asset(endpoint, kind, row, renewal):
 class Inventory:
     def __init__(self):
         self.entries = {}
+        self.vps_views = {}
 
     def get(self, credential, creds, dedicated):
         uid, endpoint = credential.user_id, credential.endpoint
@@ -178,10 +179,20 @@ class Inventory:
         with ThreadPoolExecutor(max_workers=A.WORKERS) as pool:
             return list(pool.map(build, services)), servers, notices
 
+    def remember_vps(self, credential, rows):
+        key = (credential.user_id, credential.endpoint)
+        self.vps_views[key] = (credential.updated_at,
+                               [asset(credential.endpoint, "vps", row, {}) for row in rows if not row.get("error")])
+
     def cached_assets(self, credential):
         prefix = (credential.user_id, credential.endpoint, credential.updated_at)
         entries = (entry for key, entry in self.entries.items() if key[:3] == prefix)
-        return max(entries, key=lambda entry: entry["ts"], default={}).get("rows", [])
+        combined = max(entries, key=lambda entry: entry["ts"], default={}).get("rows", [])
+        seen = {row["name"] for row in combined}
+        revision, vps = self.vps_views.get(prefix[:2], (None, []))
+        if revision == credential.updated_at:
+            combined = combined + [row for row in vps if row["name"] not in seen]
+        return combined
 
 
 inventory = Inventory()
