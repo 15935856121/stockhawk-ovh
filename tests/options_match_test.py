@@ -150,9 +150,13 @@ async def restock_check():
             ]}
             recorder.observe(plan, True, [report, AVAIL[1]], time)
         await recorder.flush()
+        episodes = {item["id"]: item for item in saves}
         check("restock: observed unavailable to available once for the selected orderable config and DC",
-              len(saves) == 1 and saves[0]["time"] == 4 and saves[0]["dc"] == "gra"
-              and saves[0]["availability"] == "24H" and saves[0]["memory"] == plan["memory"], saves)
+              len(episodes) == 1 and all(
+                  item["time"] == 4 and item["dc"] == "gra" and item["memory"] == plan["memory"]
+                  and item["availability"] == "24H" and item["peak"] == "1H-low"
+                  and item["closed_reason"] == "stopped" and item["duration_sec"] is None
+                  for item in episodes.values()), saves)
 
 
 asyncio.run(restock_check())

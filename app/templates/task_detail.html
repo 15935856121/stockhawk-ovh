@@ -47,6 +47,40 @@
   <div class="row between"><h2>{{ ic("radar-chart") }} {{ _("实时库存（本任务型号）") }}</h2><div class="livebar"><span class="dot off" id="dot"></span><span id="prebuilt"></span></div></div>
   <div class="tablewrap"><table class="t"><thead><tr><th>{{ _("型号") }}</th><th>{{ _("内存") }}</th><th>{{ _("硬盘") }}</th><th>{{ _("有货机房") }}</th></tr></thead><tbody id="stock"><tr><td colspan="4" class="empty">{{ _("等待数据…") }}</td></tr></tbody></table></div>
 </div>
+{% if retired_plans %}
+<section class="card" aria-labelledby="retired-title">
+  <h2 id="retired-title">{{ ic("warning") }} {{ _("暂不在售的型号") }}</h2>
+  {% if not live and t.status == "error" %}<p class="muted">{{ _("任务因型号退市而停止。") }}</p>{% endif %}
+  {% for plan in retired_plans %}
+  <div class="retired-plan">
+    <strong>{{ plan.label }} <code>{{ plan.planCode }}</code></strong>
+    {% if plan.successors %}
+    {% for successor in plan.successors %}
+      <form method="post" action="/tasks/{{ t.id }}/adopt-successor" class="row retired-choice">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="old_plan" value="{{ plan.planCode }}">
+        <input type="hidden" name="new_plan" value="{{ successor.planCode }}">
+        <span>{{ successor.invoiceName }} <code>{{ successor.planCode }}</code>
+          {% if successor.monthly is not none %}<span class="muted">{{ successor.currency }}{{ '%.2f'|format(successor.monthly) }}/{{ _("月") }}</span>{% endif %}
+        </span>
+        <button class="btn sm" name="restart" value="0" data-confirm="{{ _('将任务切换为 {0} 并停止？', successor.planCode) }}">{{ _("切换型号") }}</button>
+        <button class="btn sm" name="restart" value="1" data-confirm="{{ _('切换并启动 {0}（{1}）？', successor.planCode, PAY_MODE_CN[t.pay_mode]) }}">{{ _("切换并启动") }}</button>
+      </form>
+    {% endfor %}
+    {% else %}<p class="muted">{{ _("暂未找到同系列的在售型号。") }}</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+<section class="card" id="slot-summary" {% if not live or not live.slots %}hidden{% endif %}>
+  <h2>{{ ic("thunderbolt") }} {{ _("预建购物车") }}</h2>
+  <div class="tablewrap"><table class="t">
+    <thead><tr><th>{{ _("型号") }}</th><th class="num">{{ _("就绪 / 机房数") }}</th><th class="num">{{ _("距下次轮换") }}</th></tr></thead>
+    <tbody id="slot-rows">{% if live %}{% for slot in live.slots %}<tr>
+      <td>{{ slot.label }} <code>{{ slot.planCode }}</code></td><td class="num">{{ slot.ready }}/{{ slot.datacenters }}</td>
+      <td class="num">{{ _("{0} 秒", slot.rotateInSec) }}</td>
+    </tr>{% endfor %}{% endif %}</tbody>
+  </table></div>
+</section>
 <div class="card">
   <details id="restocks">
     <summary><strong>{{ _("补货历史") }}</strong>{% if restocks %} <span class="muted">· {{ restocks[0].time|lt }}</span>{% endif %}</summary>
@@ -121,6 +155,19 @@ function apply(d){
     if ($id('autoscroll').checked && (atBottom || added === (d.logs || []).length)) logEl.scrollTop = logEl.scrollHeight;
   }
   const st = $id('st'); st.textContent = d.status_cn; st.className = 'st st-' + d.status;
+  const slots = d.slots || [];
+  $id('slot-summary').hidden = slots.length === 0;
+  $id('slot-rows').replaceChildren(...slots.map(slot => {
+    const row = document.createElement('tr');
+    for (const [index, value] of [slot.label + ' · ' + slot.planCode, slot.ready + '/' + slot.datacenters,
+      T('{0} 秒', slot.rotateInSec)].entries()) {
+      const cell = document.createElement('td');
+      if (index > 0) cell.className = 'num';
+      cell.textContent = value;
+      row.append(cell);
+    }
+    return row;
+  }));
   $id('sttext').textContent = d.status_text; $id('polls').textContent = d.polls;
   $id('dot').className = d.running ? 'dot' : 'dot off';
   $id('prebuilt').textContent = d.running ? (d.prebuilt && d.prebuilt !== '-' ? T('预建购物车 ') + d.prebuilt : T('实时')) : T('任务未运行');

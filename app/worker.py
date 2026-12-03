@@ -18,8 +18,8 @@ import time
 from sqlalchemy import delete, select, func
 
 from .account import ORDER_STATUS_CN
-from .catalog import get_catalog, cur_symbol
-from .config import DATA_DIR, LOG_KEEP_PER_TASK, MIN_POLL_INTERVAL
+from .catalog import get_catalog, cur_symbol, find_plan_successors
+from .config import PANEL_ORIGIN, DATA_DIR, LOG_KEEP_PER_TASK, MIN_POLL_INTERVAL
 from .db import SessionLocal
 from .models import Credential, Order, Task, TaskLog, User, plan_price_cap, task_plans, utcnow
 from .fx import cny as fx_cny
@@ -29,6 +29,7 @@ from .poller import hub
 from .restock_history import Recorder
 from .security import dec
 from . import ovh_engine as E
+from . import retired_plans as RP
 from .i18n import T, ljoin, set_lang, tr
 from .telegram_message import ShareCard, TelegramCard
 
@@ -118,6 +119,9 @@ class TaskRunner:
         self.atask: asyncio.Task | None = None
         self.plans: list[dict] = []
         self.slots_list: list = []
+        self.retired_watch = {}
+        self.retired_candidates = {}
+        self._slot_creds = None
         self.wake: asyncio.Event | None = None
         self.bg: list[asyncio.Task] = []
         self.in_checkout = False
@@ -125,6 +129,10 @@ class TaskRunner:
         self.restock = Recorder(task_id)
         self.state = {"polls": 0, "last_poll": None, "last_ms": 0, "in_stock": False, "phase": "starting",
                       "stock": [], "feed_error": None, "prebuilt": "-"}
+
+    def slot_summary(self) -> list[dict]:
+        return [{"planCode": plan["planCode"], "label": plan["label"], **plan["slots"].snapshot()}
+                for plan in self.plans if plan.get("slots") is not None]
 
     # ------------------------------------------------------------ helpers
     def L(self, marker: str, msg: str = "", *, notify: bool = True, title: str = "", text: str | None = None,
@@ -205,6 +213,11 @@ class TaskRunner:
                       detail=json.dumps(detail, ensure_ascii=False, default=str)[:8000], endpoint=self.t.endpoint,
                       track_state="tracking" if tracked else "",
                       next_check=utcnow() + dt.timedelta(seconds=90) if tracked else None)
+            if tracked and kw.get("orders_done") is not None:
+                task = db.get(Task, self.task_id)
+                task.orders_done = kw["orders_done"]
+                task.status = "running"
+                task.status_text = T("已下单 {0}/{1}", task.orders_done, task.max_orders)
             db.add(o)
             db.commit()
             return o.id
@@ -217,6 +230,7 @@ class TaskRunner:
         for sl in getattr(self, "slots_list", []):
             await asyncio.to_thread(sl.delete_all)
         self.slots_list = []
+        self._slot_creds = None
         for bg in getattr(self, "bg", []):
             bg.cancel()
         self.bg = []
@@ -305,7 +319,39 @@ class TaskRunner:
                 "addons": catalog.get("addons") or {}, "card": None, "position": index, "key": key,
                 "last_sig": None, "last_preview_sig": None}
 
-    async def _refresh_listings(self, t, waiting, plans, interval, single):
+    def _attach_slots(self, plan):
+        if not self._slot_creds or not (plan["memory"] and plan["storage"]) or plan["spec"].coupon or plan["blocked"]:
+            return
+        client = E.make_client(self.t.endpoint, *self._slot_creds, timeout=(5, 15))
+        slots = E.Slots(client, plan["spec"], plan["memory"], plan["storage"], plan["dcs"], self.L,
+                        on_change=self._persist_slots)
+        plan["slots"] = slots
+        self.slots_list.append(slots)
+
+    def _persist_slots(self):
+        registry_set(self.task_id, [cid for slots in self.slots_list for cid in slots.cart_ids()])
+
+    def _retirement(self, config, ctype, catalog):
+        code, label = config["planCode"], config.get("label") or config["planCode"]
+        return {"planCode": code, "type": ctype, "label": label,
+                "successors": find_plan_successors(catalog, code, label)}
+
+    def _store_retirements(self, *, announce=False):
+        records = list(self.retired_candidates.values())
+        with SessionLocal.begin() as db:
+            previous = {(item["type"], item["planCode"]) for item in RP.read(db, self.task_id)}
+            RP.update(db, self.task_id, records)
+        if announce:
+            for item in records:
+                codes = ", ".join(candidate["planCode"] for candidate in item["successors"]) or T("暂无")
+                message = T("{0} [{1}] 当前不在 OVH 目录中，已暂时跳过并继续监控其余型号；候选继任型号：{2}",
+                            item["label"], item["planCode"], codes)
+                self.L("WARN", message, notify=False)
+                if (item["type"], item["planCode"]) not in previous:
+                    self.L("PLAN_RETIRED", message, title=T("型号已退出 OVH 目录"))
+        return previous
+
+    async def _refresh_listings(self, t, waiting, plans, interval, single, *, retired=False):
         catalogs = {}
         for index, (config, ctype, want, key) in list(waiting.items()):
             if self.stop_evt.is_set():
@@ -319,16 +365,25 @@ class TaskRunner:
             catalog = catalogs[ctype]
             if catalog is None:
                 continue
+            if retired and config["planCode"] not in catalog["plans"]:
+                self.retired_candidates[ctype, config["planCode"]] = self._retirement(config, ctype, catalog)
+                continue
             try:
                 entry = self._plan_from_catalog(t, config, catalog, ctype, want, index, key, single)
             except RuntimeError:
                 continue
             if entry is not None and not self.stop_evt.is_set():
                 entry["feed"] = hub.subscribe(self.task_id, t.endpoint, entry["planCode"], interval, self.wake)
+                self._attach_slots(entry)
                 plans.append(entry)
                 plans.sort(key=lambda item: item["position"])
                 del waiting[index]
+                if retired and not any(c["planCode"] == config["planCode"] and ct == ctype
+                                      for c, ct, _, _ in waiting.values()):
+                    self.retired_candidates.pop((ctype, config["planCode"]), None)
                 self.L("LISTED", T("{0} 已上架，开始监控所选配置。", entry["label"]), notify=False)
+        if retired:
+            self._store_retirements()
 
     async def _run(self):
         with SessionLocal() as db:
@@ -349,15 +404,19 @@ class TaskRunner:
         user_dcs = [d for d in (t.datacenters or "").split(",") if d]
         plans: list[dict] = []
         unlisted = {}
+        self.retired_watch.clear()
+        self.retired_candidates.clear()
         self.sym, self.cur = "€", "EUR"
         dup = {pc for pc in (c["planCode"] for c in cfg) if sum(1 for x in cfg if x["planCode"] == pc) > 1}
         for idx, c in enumerate(cfg):
             ctype = c.get("type") or (types.get(c["planCode"]) or {}).get("type") or t.catalog_type
             cat = await asyncio.to_thread(get_catalog, t.endpoint, t.subsidiary, ctype)
-            if not c.get("waitForListing") and c["planCode"] not in cat["plans"]:
-                raise RuntimeError(T("目录中没有 planCode {0}（{1}/{2}/{3}）", c['planCode'], t.endpoint, t.subsidiary, ctype))
-            want = c["dcs"] if c.get("dcs") is not None else user_dcs   # v1.9 items carry their own datacenters
+            want = c["dcs"] if c.get("dcs") is not None else user_dcs
             key = f"{c['planCode']}#{idx + 1}" if c["planCode"] in dup else c["planCode"]
+            if not c.get("waitForListing") and c["planCode"] not in cat["plans"]:
+                self.retired_watch[idx] = (c, ctype, want, key)
+                self.retired_candidates[ctype, c["planCode"]] = self._retirement(c, ctype, cat)
+                continue
             try:
                 entry = self._plan_from_catalog(t, c, cat, ctype, want, idx, key, len(cfg) == 1)
             except RuntimeError:
@@ -371,7 +430,22 @@ class TaskRunner:
                 self.L("WAIT_LISTING", T("等待 OVH 目录开放型号或所选配置：{0}", c["planCode"]), notify=False)
             else:
                 self.L("INFO", T("{0} 不提供所选机房 {1}，该型号将被跳过", c['planCode'], ','.join(want)))
+        previous_retirements = self._store_retirements(announce=bool(plans or unlisted))
         if not plans and not unlisted:
+            if self.retired_candidates:
+                codes = ", ".join(dict.fromkeys(item["planCode"] for item in self.retired_candidates.values()))
+                names = ", ".join(dict.fromkeys(
+                    f"{candidate['planCode']} ({E.fmt_price(candidate['monthly'], candidate['currency'])})"
+                    if candidate["monthly"] is not None else candidate["planCode"]
+                    for item in self.retired_candidates.values() for candidate in item["successors"]))
+                message = T("已停止：型号已退出 OVH 目录（{0}）", codes)
+                if names:
+                    message = ljoin(" · ", [message, T("同系列在售型号：{0}", names)])
+                self.L("ERROR", message, notify=False)
+                if self.retired_candidates.keys() - previous_retirements:
+                    self.L("PLAN_RETIRED", message, title=T("型号已退出 OVH 目录"))
+                set_status(self.task_id, "error", message, enabled=False)
+                return
             raise RuntimeError(T("所选型号都不提供所选机房"))
 
         # 仅提醒 / notify-only: never load keys, never talk to the OVH account (availability is public)
@@ -421,18 +495,15 @@ class TaskRunner:
                 self.L("CARTS", T("已删除上次遗留的 {0} 个预建购物车", len(old)))
 
         if t.prebuild and not t.dry_run and client:
-            def _persist():
-                registry_set(self.task_id, [c for sl in self.slots_list for c in sl.cart_ids()])
-            for p in plans:
-                if p["memory"] and p["storage"] and not p["spec"].coupon:
-                    p["slots"] = E.Slots(E.make_client(t.endpoint, *creds, timeout=(5, 15)), p["spec"],
-                                         p["memory"], p["storage"], p["dcs"], self.L, on_change=_persist)
-            n = sum(1 for p in plans if p["slots"])
-            if n:
-                self.slots_list = [p["slots"] for p in plans if p["slots"]]
+            self._slot_creds = creds
+            for plan in plans:
+                self._attach_slots(plan)
+            count = len(self.slots_list)
+            if count or unlisted or self.retired_watch:
                 self.bg.append(asyncio.create_task(self._maintain_slots()))
-                self.L("CARTS", T("快速通道：{0} 个型号预建购物车", n))
-            if n < len(plans):
+            if count:
+                self.L("CARTS", T("快速通道：{0} 个型号预建购物车", count))
+            if count < len(plans):
                 self.L("CARTS", T("使用优惠码或未指定内存与硬盘的型号，先核对购物车价格再下单。"))
 
         since_iso = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=2)).isoformat(timespec="seconds")
@@ -443,6 +514,7 @@ class TaskRunner:
         last_handled, last_ka, fails, backoff_until, last_flush, last_hb = 0.0, time.time(), 0, 0.0, 0.0, 0.0
         orders_done = t.orders_done
         next_listing = 0.0
+        next_retirement_check = time.time() + 600
 
         while not self.stop_evt.is_set():
             try:
@@ -457,6 +529,9 @@ class TaskRunner:
                 if unlisted and now >= next_listing:
                     next_listing = now + 90
                     await self._refresh_listings(t, unlisted, plans, interval, len(cfg) == 1)
+                if self.retired_watch and now >= next_retirement_check:
+                    next_retirement_check = now + 600
+                    await self._refresh_listings(t, self.retired_watch, plans, interval, len(cfg) == 1, retired=True)
                 if not plans or self.stop_evt.is_set():
                     continue
                 if now - last_handled < interval - 0.5:
@@ -623,7 +698,7 @@ class TaskRunner:
                         self.L("BACKOFF", T("连续 {0} 次失败，暂停 {1}s", fails, BACKOFF_S))
                         fails, backoff_until = 0, time.time() + BACKOFF_S
                     continue
-                if res.outcome == "pending":
+                if res.outcome == "pending" or not res.info.get("orderId"):
                     self.record_order("pending", pick, plan=p["planCode"], status="pending-confirm",
                                       detail={"error": res.info.get("reason"), "recentOrders": res.info.get("recent"), "timingsMs": timings})
                     self.L("PENDING_CONFIRM", T("最近订单: ") + json.dumps(res.info.get("recent"), ensure_ascii=False, default=str)[:1500]
@@ -633,8 +708,7 @@ class TaskRunner:
                 fails = 0
                 orders_done += 1
                 oid, url, total = res.info.get("orderId"), res.info.get("url"), res.info.get("total")
-                set_status(self.task_id, "running", T("已下单 {0}/{1}", orders_done, t.max_orders), orders_done=orders_done)
-                order_row = self.record_order("order", pick, plan=p["planCode"], order_id=oid, url=url, total=total,
+                order_row = self.record_order("order", pick, plan=p["planCode"], order_id=oid, url=url, total=total, orders_done=orders_done,
                                               status="ordered" if t.auto_pay else "unpaid", ctype=spec.catalog_type,
                                               detail={**{k: v for k, v in res.info.items() if k != "raw"},
                                                       "timingsMs": timings, "couponStatus": coupon_status})
@@ -665,12 +739,17 @@ class TaskRunner:
                 if spec.price_cap is not None and (total is None or total > spec.price_cap):
                     self.L("ORDER_OVER_CAP", T("订单 {0} 首期 {1} 对比上限 {2}，请检查", oid, total, spec.price_cap))
                 if t.auto_pay and oid:
-                    st = await asyncio.to_thread(E.wait_paid, client, oid, 30, 3.0, None)
+                    try:
+                        st = await asyncio.to_thread(E.wait_paid, client, oid, 30, 3.0, None)
+                    except Exception as exc:
+                        log.warning("Could not verify payment of order %s: %s", oid, type(exc).__name__)
+                        st = None
+                    st = st if st and not st.startswith("err:") else "notPaid"
                     with SessionLocal() as db:
                         o = db.get(Order, order_row)
                         if o:
                             o.ovh_status = str(st or "")
-                            o.status = "paid" if st in E.PAID else "unpaid"
+                            o.status = "paid" if st in E.PAID else "notPaid"
                             if st in E.PAID:
                                 o.paid_at = utcnow()
                                 o.notified = "paid"
@@ -682,13 +761,21 @@ class TaskRunner:
                                    (T("OVH 状态"), ORDER_STATUS_CN.get(st, st)),
                                ), context=self.label, share=ShareCard(T("已付款 · {0}", public_model), share_fields)))
                     else:
-                        self.L("ORDER_UNPAID", T("订单 {0} 状态 {1}，自动扣款未确认，请立即手动付款: {2}", oid, st, url),
+                        payment_path = f"/ovh/{t.endpoint}/orders/{oid}/payment"
+                        panel_payment = f"{PANEL_ORIGIN}{payment_path}" if PANEL_ORIGIN else payment_path
+                        panel_note = T("面板内付款：{0}", panel_payment)
+                        official_note = T("OVH 官方付款：{0}", url) if url else ""
+                        actions = tuple((label, href) for label, href in (
+                            (T("面板内付款"), panel_payment), (T("去 OVH 付款"), url)
+                        ) if href and href.startswith(("https://", "http://")))
+                        guidance = T("自动扣款未确认，请尽快在订单过期前核对并手动付款。")
+                        self.L("ORDER_UNPAID", T("订单 {0} 状态 {1}，自动扣款未确认", oid, st),
                                title=T("订单 #{0} 自动扣款未成功", oid), link=url,
-                               text=T("{0}\nOVH 状态 {1}，请立即到 OVH 手动付款", desc, st),
+                               text=ljoin("\n", [desc, guidance, panel_note, official_note]),
                                card=TelegramCard(T("付款待确认 · {0}", p["label"]), order_fields + (
-                                   (T("OVH 状态"), ORDER_STATUS_CN.get(st, st) if st else T("未知")),
-                               ), (T("请先在 OVH 核对付款状态，再决定是否手动付款。"),), self.label,
-                                   ShareCard(T("付款待确认 · {0}", public_model), share_fields)))
+                                   (T("OVH 状态"), ORDER_STATUS_CN.get(st, st)),
+                               ), tuple(note for note in (guidance, panel_note, official_note) if note), self.label,
+                                   ShareCard(T("付款待确认 · {0}", public_model), share_fields), actions=actions))
                 else:
                     self.L("ORDER_UNPAID", T("只下单不付款：订单 {0} 已提交，请尽快到 OVH 手动付款: {1}", oid, url), notify=False)
                 if orders_done >= t.max_orders:  # max_orders counts across all plans of this task
@@ -812,7 +899,7 @@ class Manager:
 
     def state(self, task_id: int) -> dict | None:
         r = self.runners.get(task_id)
-        return dict(r.state) if r else None
+        return {**r.state, "slots": r.slot_summary()} if r else None
 
     async def resume_all(self) -> None:
         with SessionLocal() as db:

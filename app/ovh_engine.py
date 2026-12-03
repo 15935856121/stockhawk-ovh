@@ -700,12 +700,23 @@ class Slots:
                 self.revalidate(dc)
                 stop.wait(0.3)
 
+    @staticmethod
+    def _ready(slot, now):
+        return bool(slot and slot["ok"] and now - slot["checked"] < FRESH_PRICE_MAX
+                    and slot["exp"] - now > MIN_LEFT_AT_HIT)
+
     def ready(self, dc: str) -> bool:
         now = time.time()
         with self.mu:
-            slot = self.s.get(dc)
-            return bool(slot and slot["ok"] and now - slot["checked"] < FRESH_PRICE_MAX
-                        and slot["exp"] - now > MIN_LEFT_AT_HIT)
+            return self._ready(self.s.get(dc), now)
+
+    def snapshot(self) -> dict:
+        now = time.time()
+        with self.mu:
+            ready = sum(self._ready(self.s.get(dc), now) for dc in self.dcs)
+            rotate_at = min((self.s.get(dc, {}).get("exp", now) - REBUILD_BEFORE_EXPIRY for dc in self.dcs),
+                            default=now)
+        return {"datacenters": len(self.dcs), "ready": ready, "rotateInSec": max(0, round(rotate_at - now))}
 
     def take(self, dc: str) -> dict | None:
         """Single use: a usable slot is removed from the pool (same as the original)."""

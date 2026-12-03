@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 
@@ -126,6 +127,29 @@ def plan_summaries(cat: dict, q: str = "") -> list[dict]:
                     "label": T("{0}  [{1}]  {2}/月", name, pc, E.fmt_price(mo, sym)), "dcs": E.allowed_dcs(p)})
     out.sort(key=lambda x: (x["name"].split(" |")[0], x["planCode"]))
     return out
+
+
+def find_plan_successors(cat: dict, plan_code: str, label: str = "") -> list[dict]:
+    from .labels import split_invoice
+
+    stem = re.sub(r"-v[0-9]+$", "", plan_code, flags=re.I)
+    series = re.compile(re.escape(stem) + r"(?:-v([0-9]+))?", re.I)
+    model = split_invoice(label)[0].casefold()
+    candidates = []
+    for code, plan in cat.get("plans", {}).items():
+        if code == plan_code:
+            continue
+        match = series.fullmatch(code)
+        invoice = plan.get("invoiceName") or code
+        if match or (model and split_invoice(invoice)[0].casefold() == model):
+            version = re.search(r"-v([0-9]+)$", code, re.I)
+            monthly, _ = E.monthly_and_setup(plan)
+            candidates.append((int(version[1]) if version else 0, {
+                "planCode": code, "invoiceName": invoice, "monthly": monthly,
+                "currency": cur_symbol(cat.get("currency") or "EUR"),
+            }))
+    candidates.sort(key=lambda item: (-item[0], item[1]["planCode"]))
+    return [item for _, item in candidates[:5]]
 
 
 def plan_detail(cat: dict, plan_code: str) -> dict | None:

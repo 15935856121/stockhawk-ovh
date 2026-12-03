@@ -28,6 +28,7 @@ class TelegramCard:
     notes: tuple[str, ...] = ()
     context: str = ""
     share: ShareCard | None = None
+    actions: tuple[tuple[str, str], ...] = ()
 
     def render_rich(self, *, sold_at: str = "") -> dict[str, str]:
         """Build an InputRichMessage with client-rendered, selectable table cells."""

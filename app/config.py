@@ -17,6 +17,7 @@ TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
 ALLOWED_ORIGINS = {o.strip().rstrip("/").lower() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
 CATALOG_TTL = int(os.environ.get("CATALOG_TTL", "3600"))
 LOG_KEEP_PER_TASK = int(os.environ.get("LOG_KEEP_PER_TASK", "3000"))
+PANEL_ORIGIN = os.environ.get("PANEL_ORIGIN", "").strip().rstrip("/")
 TELEGRAM_DOWNLOAD_ORIGIN = os.environ.get("TELEGRAM_DOWNLOAD_ORIGIN", "").strip()
 
 if not SECRET_KEY or len(SECRET_KEY) < 32:

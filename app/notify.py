@@ -33,7 +33,7 @@ CATEGORY_HELP = TDict({"stock": "任务匹配到库存时（同一型号默认 1
 EVENT_CATEGORY = {"STOCK_FOUND": "stock", "PREVIEW_OK": "stock",
                   "ORDER_PLACED": "order", "ORDER_UNPAID": "order", "ORDER_OVER_CAP": "order",
                   "ORDER_PAID": "paid", "DELIVERED": "delivered",
-                  "PENDING_CONFIRM": "system", "AUTH_FAIL": "system", "DONE": "system", "TASK_ERROR": "system"}
+                  "PENDING_CONFIRM": "system", "AUTH_FAIL": "system", "DONE": "system", "TASK_ERROR": "system", "PLAN_RETIRED": "system"}
 IMPORTANT = set(EVENT_CATEGORY) | {"TEST"}
 _last: dict[tuple, float] = {}
 _lock = threading.Lock()
@@ -290,8 +290,11 @@ def send(user_id: int, event: str, text: str, data: dict | None = None, *, title
         tg, plain = format_message(cat, title or event, lines, link, card=card)
         cat_name = CATEGORIES.get(cat)
         if token and chat:
-            keyboard = [[{"text": _link_label(cat), "url": link}]] if link and link.startswith(("https://", "http://")) else []
-            _, error, _ = _send_telegram(token, chat, card, tg, keyboard)
+            keyboard = [[{"text": relang(label, lang), "url": url}] for label, url in card.actions
+                        if url.startswith(("https://", "http://"))]
+            if link and link.startswith(("https://", "http://")) and not any(row[0]["url"] == link for row in keyboard):
+                keyboard.append([{"text": _link_label(cat), "url": link}])
+            _, error, _ = _send_telegram(token, chat, card, tg, keyboard, text_buttons=bool(card.actions))
             if error:
                 errors.append(error)
     if hook:

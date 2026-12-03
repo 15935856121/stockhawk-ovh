@@ -28,7 +28,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import config
 from . import ovh_engine as E
-from .catalog import cur_symbol, get_catalog, plan_detail, plan_summaries
+from .catalog import cur_symbol, find_plan_successors, get_catalog, plan_detail, plan_summaries
 from .db import Base, SessionLocal, auto_migrate, engine, get_db
 from .models import AppSetting, AuditLog, Credential, NotifySetting, Order, Task, TaskLog, User, plan_price_cap, task_plans, utcnow
 from .notify import CATEGORIES, CATEGORY_HELP, send_test as notify_send_test
@@ -44,6 +44,7 @@ from . import service_details as SD
 from . import server_backup as SB
 from . import server_ip as SIP
 from . import restock_history as RH
+from . import retired_plans as RP
 from . import install_storage as IS
 from . import server_virtual as SV
 from . import telegram_download as TD
@@ -1136,7 +1137,9 @@ async def tasks_batch(request: Request, user: User = Depends(require_user), db: 
         flash(request, message, "ok" if tg_ok else "err")
     elif op == "delete_stopped":
         deleted = [task for task in owned if task.id in selected and task.id not in manager.runners]
-        RH.delete_histories(db, [task.id for task in deleted])
+        ids = [task.id for task in deleted]
+        RH.delete_histories(db, ids)
+        RP.delete_tasks(db, ids)
         for task in deleted:
             db.delete(task)
         db.commit()
@@ -1307,6 +1310,8 @@ async def task_save(request: Request, user: User = Depends(require_user), db: Se
         return redirect(f"/tasks/{tid}/edit" if tid else "/tasks/new")
     t.endpoint = ep
     TX.set_items(t, clean)
+    if tid:
+        RP.update(db, tid, [])
     t.subsidiary = re.sub(r"[^A-Z]", "", (form.get("subsidiary") or "IE").upper())[:6] or "IE"
     t.name = (form.get("name") or "").strip()[:100]
     t.extra_addons = ",".join(x for x in form.getlist("extra_addons") if re.fullmatch(r"[\w.\-]{2,120}", x)) if len(clean) == 1 else ""
@@ -1356,7 +1361,8 @@ def task_detail(tid: int, request: Request, user: User = Depends(require_user), 
     tg_ok, tg_why = tg_status(db, user.id) if t.notify_only else (True, "")
     restocks = RH.read(db, tid)
     return render(request, "task_detail.html", user, t=t, live=manager.state(tid), orders=orders, plans=nice_plans(t),
-                  restocks=restocks, restock_stats=RH.summarize(restocks, TZ), restock_limit=RH.LIMIT, TG_OK=tg_ok, TG_WHY=tg_why)
+                  restocks=restocks, restock_stats=RH.summarize(restocks, TZ), restock_limit=RH.LIMIT, retired_plans=RP.read(db, tid),
+                  TG_OK=tg_ok, TG_WHY=tg_why)
 
 
 def _task_start_error(db, task):
@@ -1377,6 +1383,63 @@ def _activate_task(db, request, user, task):
     db.commit()
     audit(request, user.id, "task_start", f"#{task.id}")
     manager.start(task.id)
+
+
+@app.post("/tasks/{tid}/adopt-successor")
+async def adopt_successor(tid: int, request: Request, user: User = Depends(require_user), db: Session = Depends(get_db)):
+    form = await form_csrf(request, status_code=403)
+    task = db.get(Task, tid)
+    if task is None or task.user_id != user.id:
+        raise HTTPException(404)
+    old, new = str(form.get("old_plan") or ""), str(form.get("new_plan") or "")
+    if old == new or not all(re.fullmatch(r"[A-Za-z0-9._-]{2,80}", code) for code in (old, new)):
+        raise HTTPException(400, T("请选择有效的继任型号。"))
+    items = _form_plans(task)
+    matching = [item for item in items if item["planCode"] == old]
+    if not matching:
+        raise HTTPException(409, T("任务型号已改变，请刷新后重试。"))
+    catalogs = {}
+    for item in matching:
+        ctype = item["type"]
+        if ctype not in catalogs:
+            try:
+                catalogs[ctype] = await asyncio.to_thread(get_catalog, task.endpoint, task.subsidiary, ctype)
+            except Exception:
+                raise HTTPException(502, T("目录暂不可用，请稍后重试。")) from None
+        suggestions = find_plan_successors(catalogs[ctype], old, item["label"])
+        if not any(choice["planCode"] == new for choice in suggestions):
+            raise HTTPException(400, T("继任型号当前不在对应的 OVH 目录中。"))
+    runner = manager.runners.get(tid)
+    if task.status in ("checkout", "pending_confirm") or (runner and (runner.in_checkout or runner.after_checkout)):
+        raise HTTPException(409, T("订单正在结账或核对，请稍后切换型号。"))
+    if runner:
+        task.enabled = False
+        db.commit()
+        await manager.stop(tid)
+        if tid in manager.runners:
+            raise HTTPException(409, T("任务仍在停止，请稍后切换型号。"))
+        db.refresh(task)
+        if _form_plans(task) != items:
+            raise HTTPException(409, T("任务型号已改变，请刷新后重试。"))
+    for item in matching:
+        item["planCode"] = new
+        item["label"] = LB.split_invoice(catalogs[item["type"]]["plans"][new].get("invoiceName") or new)[0]
+        for family in ("memory", "storage"):
+            item[family] = E.strip_plan_suffix(item[family], old)
+    TX.set_items(task, items)
+    RP.update(db, tid, [item for item in RP.read(db, tid) if item["planCode"] != old])
+    if task.status != "done":
+        task.status, task.status_text = "stopped", T("已停止")
+    task.enabled = False
+    db.commit()
+    audit(request, user.id, "task_adopt_successor", f"#{tid} {old} -> {new}")
+    flash(request, T("已将 {0} 切换为 {1}", old, new))
+    if form.get("restart") == "1":
+        if error := _task_start_error(db, task):
+            flash(request, T("已切换型号，未启动：{0}", error), "err")
+        else:
+            _activate_task(db, request, user, task)
+    return redirect(f"/tasks/{tid}")
 
 
 @app.post("/tasks/{tid}/start")
@@ -1426,6 +1489,7 @@ async def task_delete(tid: int, request: Request, user: User = Depends(require_u
     t = _task_or_404(db, user, tid)
     await manager.stop(tid)
     RH.delete_histories(db, [tid])
+    RP.delete_tasks(db, [tid])
     db.delete(t)
     db.commit()
     audit(request, user.id, "task_delete", f"#{tid}")
@@ -1444,7 +1508,7 @@ def _logs_payload(db, t: Task, after: int) -> dict:
             "running": t.id in manager.runners, "polls": st.get("polls", 0), "in_stock": st.get("in_stock"),
             "lastPoll": st.get("last_poll"), "lastMs": st.get("last_ms", 0), "phase": st.get("phase"),
             "feedError": st.get("feed_error"), "ordersDone": t.orders_done, "now": time.time(),
-            "stock": st.get("stock", []), "prebuilt": st.get("prebuilt"),
+            "stock": st.get("stock", []), "prebuilt": st.get("prebuilt"), "slots": st.get("slots", []),
             "logs": [{"id": r.id, "ts": localtime(r.ts), "iso": iso(r.ts), "marker": r.marker, "msg": r.msg} for r in rows]}
 
 
