@@ -2,6 +2,9 @@
 import datetime as dt
 import json
 import os
+import re
+import sqlite3
+import tarfile
 from pathlib import Path
 import sys
 import tempfile
@@ -18,7 +21,7 @@ from sqlalchemy import func, select
 from app import catalog as C
 from app import hardware_compare as HW, restock_history as RH, server_aliases as SA, worker as W
 from app.db import SessionLocal, auto_migrate
-from app.models import AppSetting, Task, TaskLog, User
+from app.models import AppSetting, AuditLog, Task, TaskLog, User
 
 
 class StorageSecurityTest(unittest.TestCase):
@@ -92,6 +95,36 @@ class StorageSecurityTest(unittest.TestCase):
             self.assertEqual(counts, {"ORDER_PLACED": 1, "ERROR": 1, "HEARTBEAT": 3000})
             self.assertEqual(db.scalar(select(TaskLog.msg).where(TaskLog.task_id == 1)
                                        .order_by(TaskLog.id.desc()).limit(1)), "newest")
+
+
+    def test_backup_verifier_reads_real_archives_and_detects_corrupt_ciphertext(self):
+        from app import cli
+        from app.db import engine
+        from app.models import Credential, NotifySetting
+        from app.security import enc
+
+        with SessionLocal.begin() as db:
+            db.add(Credential(user_id=1, endpoint="ovh-eu", app_key_enc=enc("ak"),
+                              app_secret_enc=enc("as"), consumer_key_enc=enc("ck")))
+            db.add(NotifySetting(user_id=1, telegram_token_enc=enc("fake"), webhook_secret_enc=enc("fake-secret")))
+        folder = Path(DATA.name) / "backup"
+        folder.mkdir()
+        (folder / ".env").write_text("SECRET_KEY=" + os.environ["SECRET_KEY"] + "\n")
+        donor = folder / "backup-20261203-120000.db"
+        with sqlite3.connect(engine.url.database) as source, sqlite3.connect(donor) as target:
+            source.backup(target)
+        archive = folder / "fixture.tgz"
+        with tarfile.open(archive, "w:gz") as package:
+            package.add(donor, arcname=donor.name)
+            package.add(folder / ".env", arcname=".env")
+        self.assertEqual(cli.main(["verify-backup", str(archive)]), 0)
+        self.assertEqual(cli.main(["verify-backup", str(folder)]), 0)
+        with sqlite3.connect(donor) as target:
+            target.execute("UPDATE notify SET webhook_secret_enc = 'corrupt'")
+        self.assertEqual(cli.main(["verify-backup", str(folder)]), 1)
+        with tarfile.open(archive, "w:gz") as package:
+            package.add(donor, arcname="../escaped.db")
+        self.assertEqual(cli.main(["verify-backup", str(archive)]), 1)
 
 
 if __name__ == "__main__":

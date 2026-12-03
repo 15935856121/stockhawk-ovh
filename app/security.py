@@ -1,17 +1,17 @@
-import base64
 import hashlib
 import hmac
 import re
 import secrets
 
 import bcrypt
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken
 
 from .config import SECRET_KEY
+from .crypto import make_fernet
 from .i18n import T, tr
 
 # Fernet key derived from SECRET_KEY (separate derivation from the session-signing use).
-_fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(("fernet:" + SECRET_KEY).encode()).digest()))
+_fernet = make_fernet(SECRET_KEY)
 SESSION_SECRET = hashlib.sha256(("session:" + SECRET_KEY).encode()).hexdigest()
 
 

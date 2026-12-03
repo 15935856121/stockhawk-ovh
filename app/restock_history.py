@@ -3,6 +3,7 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import math
 import time
 from statistics import median
 from uuid import uuid4
@@ -25,11 +26,20 @@ def key(task_id):
 
 
 def _values(task_id, item, ident):
+    opened = float(item["time"])
+    closed = float(item["closed_at"]) if item.get("closed_at") is not None else None
+    duration = item.get("duration_sec")
+    strings = (ident, item["plan"], item["model"], item["memory"], item["storage"], item["dc"],
+               item["availability"], item.get("peak") or item["availability"], item.get("closed_reason", ""))
+    if (not all(isinstance(value, str) for value in strings) or not math.isfinite(opened)
+            or closed is not None and not math.isfinite(closed)
+            or duration is not None and (type(duration) is not int or duration < 1)):
+        raise ValueError("Invalid restock episode")
     return {"id": ident, "task_id": task_id, "plan_code": item["plan"], "model_label": item["model"],
             "memory": item["memory"], "storage": item["storage"], "dc": item["dc"],
             "availability": item["availability"], "peak_level": item.get("peak") or item["availability"],
-            "opened_at": float(item["time"]), "closed_at": item.get("closed_at"),
-            "duration_sec": item.get("duration_sec"), "closed_reason": item.get("closed_reason", "")}
+            "opened_at": opened, "closed_at": closed,
+            "duration_sec": duration, "closed_reason": item.get("closed_reason", "")}
 
 
 def _record(row):

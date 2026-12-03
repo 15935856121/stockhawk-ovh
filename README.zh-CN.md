@@ -195,6 +195,8 @@ ovh-sniper update          # 等同于 sudo /opt/ovh-sniper/update.sh
 
 ## 备份与恢复
 
+恢复前可运行 `python -m app.cli verify-backup <archive_or_dir>`。它会检查 SQLite 完整性，并用备份内的 `.env` 或当前 `SECRET_KEY` 验证保存的密文能否解密。检查过程不会修改备份或正在运行的数据库。
+
 所有数据都在安装目录：`.env`（含 `SECRET_KEY`）和 `data/app.db`。**两者必须一起备份**，`SECRET_KEY` 不对就无法解密已保存的 OVH 密钥。
 
 ```bash

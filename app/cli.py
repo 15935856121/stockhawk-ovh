@@ -63,7 +63,12 @@ def main(argv=None) -> int:
         p.add_argument("--password-stdin", action="store_true", help=T("从标准输入读取一行作为密码"))
     sub.add_parser("list-users", help=T("列出账号"))
     sub.add_parser("has-owner", help=T("已有账号则退出码 0，否则 1"))
+    verify = sub.add_parser("verify-backup", help=T("只读核对 SQLite 备份和密文"))
+    verify.add_argument("archive_or_dir")
     args = ap.parse_args(argv)
+    if args.cmd == "verify-backup":
+        from .backup_verify import verify_backup
+        return verify_backup(args.archive_or_dir)
 
     _drop_root()
     import re

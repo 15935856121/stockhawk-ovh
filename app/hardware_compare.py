@@ -322,6 +322,8 @@ def _measurement_rows(db, user_id, endpoint, names):
         try:
             captured = _captured(record["captured_at"])
             ip = record["ip"]
+            if not isinstance(ip, str) or not isinstance(record.get("result", "unknown"), str):
+                raise ValueError("Invalid legacy measurement")
         except (ValueError, KeyError, TypeError):
             measurements[name] = record
             continue

@@ -199,6 +199,8 @@ To customise compose (extra networks, logging…), put the changes in `docker-co
 
 ## Backup and restore
 
+Before restoring a backup, run `python -m app.cli verify-backup <archive_or_dir>`. It checks SQLite integrity and verifies that the backed-up keys can be decrypted with the backup's `.env` or the current `SECRET_KEY`. It leaves the backup and live database untouched.
+
 All state lives in the install directory: `.env` (which contains `SECRET_KEY`) and `data/app.db`. **Always back up both together.** Without the matching `SECRET_KEY`, saved OVH keys cannot be decrypted.
 
 ```bash
